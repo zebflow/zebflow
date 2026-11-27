@@ -232,3 +232,22 @@ fn a_held_seat_still_counts_and_is_taken_back_once_by_its_own_identity() {
     assert!(hub.release(O, P, "match-1", "s1", &other_nonce), "a hold nobody took ends");
     assert!(matches!(hub.resume(O, P, "match-1", &other, None), Err(HubRefusal::NotHeld(_))), "and its token with it");
 }
+
+#[test]
+fn the_last_session_of_a_fixed_room_keeps_its_state_until_its_disconnect_has_run() {
+    let hub = hub_declaring(&["lobby"]);
+    let (room, guard, kicks) = hub.join(O, P, "lobby", "s1", None, None).expect("a fixed room is open");
+    let (queue, taken) = room.session_queue("s1", Value::Null);
+    let mut events = taken.expect("the first session starts the room loop");
+    room.apply(StateOp::Set, "/players/s1", Some(json!({ "lvl": 4 })), false, &[]).unwrap();
+
+    Seat { guard, queue, kicks }.raise_last("$disconnect", json!({ "reason": "left" }));
+    let disconnect = events.try_recv().expect("queued behind the session's events");
+    assert_eq!(disconnect.event, "$disconnect");
+    assert_eq!(room.session_count(), 1, "still a member while its $disconnect waits and runs");
+    assert_eq!(room.get_state()["players"]["s1"]["lvl"], 4, "its $disconnect pipeline can still read its state");
+
+    drop(disconnect);
+    assert_eq!(room.session_count(), 0, "it leaves once the $disconnect has run");
+    assert_eq!(room.get_state(), json!({}), "and then the empty fixed room forgets its state");
+}

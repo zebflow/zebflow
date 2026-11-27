@@ -269,6 +269,7 @@ impl PlatformService {
             dependency_lock.clone(),
             config.data_root.clone(),
         ));
+        hub.attach_addressing(addressing.clone());
         let project_operations = Arc::new(ProjectOperationService::new(data.clone()));
         let project_transfer = Arc::new(ProjectTransferService::new(
             file.clone(),

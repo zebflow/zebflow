@@ -86,6 +86,7 @@ export default function BundleReview({ review, scope, onScopeChange, busy = fals
             <ReviewList title="Credentials required" items={review.credentials_required} tone="danger" />
             <ReviewList title="External URLs contacted" items={review.external_urls} tone="danger" />
             <ReviewList title="Public endpoints created" items={review.public_endpoints} tone="danger" />
+            <ReviewList title="Surfaces switched on" items={review.surfaces_switched_on} tone="danger" />
             <ReviewList title="Database effects" items={review.database_effects} tone="danger" />
             <ReviewList title="Filesystem effects" items={review.filesystem_effects} />
             <ReviewList title="Outbound connections" items={review.network_effects} tone="danger" />

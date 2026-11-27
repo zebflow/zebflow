@@ -31,7 +31,11 @@ dedicated game room server on one machine, down to a small board on a LAN.
 - `ws.room.open` is refused unless an active `trigger.room` pattern matches the
   name, and refused for a fixed room's name.
 - A fixed room keeps its state while it has sessions; an opened room keeps it
-  until it closes.
+  until it closes. A leaving session is still a member until its `$disconnect`
+  has run, so that pipeline reads the session's state even when it was the
+  last one in a fixed room; the room forgets its state only after.
+  (`infra/transport/ws` test
+  `the_last_session_of_a_fixed_room_keeps_its_state_until_its_disconnect_has_run`)
 
 ## Opening a room and letting people in
 

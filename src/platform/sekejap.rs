@@ -53,6 +53,19 @@ fn pool() -> &'static Mutex<DbPool> {
     POOL.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+static GATES: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
+
+/// One store's gate. A fold holds it for its whole close, fold and reopen;
+/// an open that finds no handle in the pool takes it first. So an open never
+/// meets a store a fold has closed and reopened alone, which answered
+/// `PLATFORM_SEKEJAP_UPGRADE` to a write arriving in that window. Each store
+/// has its own gate: a fold holds up only its own project, and a call that
+/// finds the handle in the pool never takes it.
+fn store_gate(dir: &Path) -> Arc<Mutex<()>> {
+    let mut gates = GATES.get_or_init(|| Mutex::new(HashMap::new())).lock().unwrap_or_else(|e| e.into_inner());
+    Arc::clone(gates.entry(dir.to_path_buf()).or_default())
+}
+
 fn maintenance_pool() -> &'static Mutex<MaintenancePool> {
     MAINTENANCE.get_or_init(|| Mutex::new(HashMap::new()))
 }
@@ -64,6 +77,13 @@ fn store_error(code: &'static str, err: impl std::fmt::Display) -> PlatformError
 
 fn get_db(data_root: &Path, owner: &str, project: &str) -> Result<Arc<Db>, PlatformError> {
     let dir = ensure_project_dir(data_root, owner, project)?;
+    if let Some(db) = pool().lock().unwrap_or_else(|e| e.into_inner()).get(&dir) {
+        return Ok(Arc::clone(db));
+    }
+    // No handle: open one behind the store's gate, so a fold in progress
+    // finishes first. The gate is always taken before the pool lock.
+    let gate = store_gate(&dir);
+    let _open = gate.lock().unwrap_or_else(|e| e.into_inner());
     let mut map = pool().lock().unwrap_or_else(|e| e.into_inner());
     if let Some(db) = map.get(&dir) {
         return Ok(Arc::clone(db));
@@ -172,6 +192,8 @@ pub const LEGACY_016_DIR: &str = "legacy-0.16";
 /// the next call tries again. That is what a low-traffic maintenance window
 /// is for.
 fn fold_wal(dir: &Path) -> Result<bool, PlatformError> {
+    let gate = store_gate(dir);
+    let _folding = gate.lock().unwrap_or_else(|e| e.into_inner());
     let taken = {
         let mut map = pool().lock().unwrap_or_else(|e| e.into_inner());
         map.remove(dir)
@@ -3009,6 +3031,52 @@ mod tests {
             },
         )
         .expect("create table")
+    }
+
+    #[test]
+    fn writes_from_many_threads_never_meet_a_fold_in_progress() {
+        let tmp = tmp_root();
+        let root = tmp.path().to_path_buf();
+        execute_sql(&root, "alice", "demo", "CREATE TABLE region (_key TEXT PRIMARY KEY, n INT)", &[], 10, false).expect("create");
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let folder = {
+            let (root, stop) = (root.clone(), stop.clone());
+            std::thread::spawn(move || {
+                let mut folds = 0;
+                while !stop.load(std::sync::atomic::Ordering::Acquire) {
+                    if matches!(compact_project(&root, "alice", "demo"), Ok(report) if report.operation == "compact") {
+                        folds += 1;
+                    }
+                }
+                folds
+            })
+        };
+        let writers: Vec<_> = (0..8)
+            .map(|w| {
+                let root = root.clone();
+                std::thread::spawn(move || {
+                    let mut failed = Vec::new();
+                    for i in 0..150 {
+                        let key = format!("w{w}-{i}");
+                        let sql = "INSERT INTO region (_key, n) VALUES ($1, $2) ON CONFLICT (_key) DO UPDATE SET n = EXCLUDED.n";
+                        if let Err(err) = execute_sql(&root, "alice", "demo", sql, &[json!(key), json!(i)], 10, false) {
+                            failed.push(format!("{}: {}", err.code, err.message));
+                        }
+                        // A breath between writes: a fold only runs while no
+                        // call holds the store, as on a real site.
+                        std::thread::sleep(std::time::Duration::from_micros(400));
+                    }
+                    failed
+                })
+            })
+            .collect();
+        let failed: Vec<String> = writers.into_iter().flat_map(|w| w.join().expect("writer")).collect();
+        stop.store(true, std::sync::atomic::Ordering::Release);
+        let folds = folder.join().expect("folder");
+        assert!(folds > 0, "the folds ran while the writers wrote");
+        assert!(failed.is_empty(), "{} of 1200 writes failed, first: {:?}", failed.len(), failed.first());
+        let count = execute_sql(&root, "alice", "demo", "SELECT count(*) AS n FROM region", &[], 10, true).expect("count");
+        assert_eq!(count.rows[0][0], json!(1200));
     }
 
     #[test]

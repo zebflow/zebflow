@@ -716,6 +716,13 @@ so asking what the install would do and asking whether it may run are one
 question. Elsewhere they are two readings that cannot disagree, because both run
 over the same bytes at the same destinations through the same reader.
 
+A project bundle's active pipelines may need a surface a new project has off
+([`addressing.md`](./addressing.md) §2): a room needs `ws`, a published MCP
+server `mcp`. The review lists them as `surfaces_switched_on` and the install
+switches exactly those on, in the project it creates and nowhere else; the
+addressing record itself never travels in a package. (`hub.rs` test
+`a_bundle_with_a_room_switches_on_websocket_rooms_as_its_review_says`)
+
 ## 4. Identity and integrity
 
 Every distributed resource needs three things, and the kind that owns its format

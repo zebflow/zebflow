@@ -152,6 +152,19 @@ pub struct Seat {
     pub kicks: mpsc::UnboundedReceiver<Kick>,
 }
 
+impl Seat {
+    /// Leave the room: `event` (the `$disconnect`) goes on the room's queue
+    /// behind every event this session sent, and the seat goes with it. The
+    /// session stays a member until that event has run, so its `$disconnect`
+    /// pipeline still reads its state, even when it was the last session of
+    /// a fixed room, which forgets its state only after.
+    pub fn raise_last(self, event: &str, payload: Value) {
+        let Seat { guard, queue, kicks } = self;
+        drop(kicks);
+        queue.raise_keeping(event, payload, Box::new(guard));
+    }
+}
+
 /// How a resumed socket asks the hold for its seat.
 pub type Reclaim = oneshot::Sender<oneshot::Sender<Seat>>;
 

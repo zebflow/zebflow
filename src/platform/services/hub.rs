@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use base64::Engine as _;
 use image::{DynamicImage, GenericImageView, ImageFormat, imageops::FilterType};
@@ -89,6 +89,9 @@ pub struct HubService {
     dependency_lock: Arc<DependencyLockService>,
     data_root: PathBuf,
     install_locks: Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>,
+    /// Where an install switches on the surfaces its pipelines need
+    /// ([`Self::attach_addressing`]); without it an install switches nothing.
+    addressing: OnceLock<Arc<crate::platform::services::addressing::AddressingService>>,
 }
 
 /// One hub store: a catalog DB plus a content root under
@@ -485,6 +488,9 @@ pub struct ProjectBundleInstallResult {
     pub schema_executed: bool,
     /// What that SQL does, for the files this install actually wrote.
     pub database_initialization: Vec<DatabaseInitializationReport>,
+    /// Surfaces this install switched on because its active pipelines need
+    /// them (`ws` for a room, `mcp` for a published MCP server).
+    pub surfaces_switched_on: Vec<String>,
 }
 
 /// What installing a project bundle would do, reported before it does any of it.
@@ -517,6 +523,9 @@ pub struct ProjectBundleInstallReview {
     pub unexecuted_initial_data: Vec<String>,
     /// What the install-time SQL does, for the files this scope would write.
     pub database_initialization: Vec<DatabaseInitializationReport>,
+    /// Surfaces the install would switch on because its active pipelines
+    /// need them and a new project has them off.
+    pub surfaces_switched_on: Vec<String>,
     pub project_initialization: Value,
     pub nodes_used: Vec<String>,
     pub credentials_required: Vec<String>,
@@ -1289,7 +1298,34 @@ impl HubService {
             dependency_lock,
             data_root,
             install_locks: Mutex::new(HashMap::new()),
+            addressing: OnceLock::new(),
         }
+    }
+
+    /// Give installs the addressing service, so a project bundle whose
+    /// pipelines need a surface that is off by default (a room needs `ws`)
+    /// arrives with it switched on, as its review said it would.
+    pub fn attach_addressing(&self, addressing: Arc<crate::platform::services::addressing::AddressingService>) {
+        let _ = self.addressing.set(addressing);
+    }
+
+    /// Switch on, for a project this install created, the `surfaces` its
+    /// pipelines need; answers the ones that were off and are now on.
+    fn switch_on_surfaces(
+        &self,
+        owner: &str,
+        project: &str,
+        surfaces: &[crate::platform::services::addressing::Surface],
+    ) -> Result<Vec<String>, PlatformError> {
+        let Some(addressing) = self.addressing.get() else { return Ok(Vec::new()) };
+        let mut record = addressing.read(owner, project)?;
+        let switched: Vec<String> = surfaces.iter().filter(|s| record.disabled.contains(s)).map(|s| s.key().to_string()).collect();
+        if switched.is_empty() {
+            return Ok(switched);
+        }
+        record.disabled.retain(|s| !surfaces.contains(s));
+        addressing.write(owner, project, record)?;
+        Ok(switched)
     }
 
     /// Opens the Public Hub store if it already exists on disk, without
@@ -5193,6 +5229,7 @@ impl HubService {
             self.projects
                 .activate_pipeline_definition(&target_owner, &project, identity)?;
         }
+        let surfaces_switched_on = self.switch_on_surfaces(&target_owner, &project, &prepared.surfaces_needed())?;
         // A project made whole from a bundle is one line, as an import is.
         crate::platform::services::change_log::record_at(&self.data_root, &target_owner, &project, crate::platform::services::change_log::Change::step("import"));
         Ok(ProjectBundleInstallResult {
@@ -5207,6 +5244,7 @@ impl HubService {
             unexecuted_initial_data: plan.unexecuted_initial_data.clone(),
             schema_executed: scope.execute_schema,
             database_initialization: plan.database_initialization.clone(),
+            surfaces_switched_on,
         })
     }
 
@@ -5259,6 +5297,7 @@ impl HubService {
             schema_executed: scope.execute_schema,
             unexecuted_initial_data: plan.unexecuted_initial_data.clone(),
             database_initialization: plan.database_initialization.clone(),
+            surfaces_switched_on: plan.surfaces_needed().iter().filter(|s| !s.enabled_by_default()).map(|s| s.key().to_string()).collect(),
             project_initialization: serde_json::to_value(&artifact.project_initialization)
                 .unwrap_or(Value::Null),
             nodes_used: safety.nodes_used,
@@ -7578,6 +7617,18 @@ struct PlannedProjectBundleEntry {
 }
 
 /// One pipeline this install registers, read once from the bytes it writes.
+/// The surface a pipeline cannot answer without (`addressing.md` §2): a room
+/// needs `ws`, a published MCP server `mcp`. Other triggers need none that is
+/// off by default.
+fn surface_needed_by(trigger_kind: &str) -> Option<crate::platform::services::addressing::Surface> {
+    use crate::platform::services::addressing::Surface;
+    match trigger_kind {
+        "room" => Some(Surface::Ws),
+        "mcp" => Some(Surface::Mcp),
+        _ => None,
+    }
+}
+
 #[derive(Debug)]
 struct PlannedPipelineRegistration {
     /// The identity it is stored under, which is source-relative.
@@ -7746,6 +7797,10 @@ impl ProjectBundleInstallPlan {
             .unwrap_or_default()
     }
 
+    fn surfaces_needed(&self) -> Vec<crate::platform::services::addressing::Surface> {
+        self.prepared.as_ref().map(PreparedProjectBundle::surfaces_needed).unwrap_or_default()
+    }
+
     fn pipelines_not_activated(&self) -> Vec<String> {
         self.prepared
             .as_ref()
@@ -7755,6 +7810,22 @@ impl ProjectBundleInstallPlan {
 }
 
 impl PreparedProjectBundle {
+    /// The surfaces this bundle's active pipelines need, once each.
+    fn surfaces_needed(&self) -> Vec<crate::platform::services::addressing::Surface> {
+        let mut out = Vec::new();
+        for registration in &self.registrations {
+            if !self.pipelines_activated.contains(&registration.identity) {
+                continue;
+            }
+            if let Some(surface) = surface_needed_by(&registration.trigger_kind) {
+                if !out.contains(&surface) {
+                    out.push(surface);
+                }
+            }
+        }
+        out
+    }
+
     fn build(
         layout: &ResolvedProjectLayout,
         kept: &[(String, &HubPackageFile)],
@@ -11852,6 +11923,8 @@ mod tests {
             review.database_initialization
         );
         assert_eq!(result.schema_executed, review.schema_executed);
+        assert_eq!(result.surfaces_switched_on, review.surfaces_switched_on);
+        assert!(result.surfaces_switched_on.is_empty(), "a webhook needs no surface that is off by default");
 
         // What the install reported is what the project has.
         let repo = root.path().join("users/superadmin/seeded-blog/repo");
@@ -11874,6 +11947,53 @@ mod tests {
             .map(|meta| meta.file_rel_path)
             .collect::<Vec<_>>();
         assert_eq!(active, result.pipelines_activated);
+    }
+
+    const ROOM_PIPELINE: &str = r#"{
+  "apiVersion":"zebflow.com/v1",
+  "kind":"Pipeline",
+  "metadata":{"name":"presence"},
+  "spec":{
+  "id":"presence",
+  "description":"Seats a player in the lobby.",
+  "entry_nodes":["arrive"],
+  "nodes":[
+    {"id":"arrive","kind":"trigger.room","input_pins":[],"output_pins":["out"],"config":{"room":"lobby","event":"$connect"}}
+  ],
+  "edges":[]}
+}"#;
+
+    /// A bundle whose pipeline is a room arrives with WebSocket rooms on:
+    /// the review says so, and the installed project answers the surface.
+    #[test]
+    fn a_bundle_with_a_room_switches_on_websocket_rooms_as_its_review_says() {
+        use crate::platform::services::addressing::Surface;
+        let root = tempfile::tempdir().unwrap();
+        let platform = test_platform(&root);
+        let mut bundle = reviewable_project_bundle(&platform);
+        bundle.files.push(
+            serde_json::from_value(serde_json::json!({
+                "rel_path": "pipelines/presence.zf.json", "kind": "pipeline",
+                "size_bytes": ROOM_PIPELINE.len(), "reason": "room", "content": ROOM_PIPELINE,
+            }))
+            .expect("file entry"),
+        );
+        bundle.active_pipelines.push("pipelines/presence.zf.json".to_string());
+
+        let review = platform
+            .hub
+            .review_project_bundle("superadmin", "lobby-game", "1.0.0", &bundle, &no_channel(), HubInstallScope::default())
+            .expect("the bundle reviews");
+        assert_eq!(review.surfaces_switched_on, vec!["ws".to_string()]);
+
+        let result = platform
+            .hub
+            .install_project_bundle("superadmin", "lobby-game", &bundle, &no_channel(), HubInstallScope::default())
+            .expect("the bundle installs");
+        assert_eq!(result.surfaces_switched_on, review.surfaces_switched_on);
+        let addressing = platform.addressing.read("superadmin", &result.project).expect("addressing");
+        assert!(addressing.is_enabled(Surface::Ws), "the room answers without a trip to Settings");
+        assert!(!addressing.is_enabled(Surface::Mcp), "nothing the bundle does not need is switched on");
     }
 
     /// A review is a read. Nothing about the target may exist afterwards -- not

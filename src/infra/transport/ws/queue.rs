@@ -41,6 +41,10 @@ pub struct RoomEvent {
     /// What the join rule proved for the session (`input.room.auth`).
     pub auth: Value,
     pending: Arc<AtomicUsize>,
+    /// What must outlive this event's run: a leaving session's seat rides
+    /// its `$disconnect`, so the session is still a member, and a fixed
+    /// room still has its state, while that `$disconnect` runs.
+    _kept: Option<Box<dyn std::any::Any + Send>>,
 }
 
 impl Drop for RoomEvent {
@@ -81,12 +85,22 @@ impl SessionQueue {
         self.send(event.to_string(), payload);
     }
 
+    /// Queue a server event that carries `kept` until it has run (or was
+    /// dropped unrun); see [`super::Seat::raise_last`].
+    pub fn raise_keeping(&self, event: &str, payload: Value, kept: Box<dyn std::any::Any + Send>) {
+        self.queue(event.to_string(), payload, Some(kept));
+    }
+
     /// Events of this session waiting to run.
     pub fn pending(&self) -> usize {
         self.pending.load(Ordering::Acquire)
     }
 
     fn send(&self, event: String, payload: Value) -> bool {
+        self.queue(event, payload, None)
+    }
+
+    fn queue(&self, event: String, payload: Value, kept: Option<Box<dyn std::any::Any + Send>>) -> bool {
         self.pending.fetch_add(1, Ordering::AcqRel);
         let item = RoomEvent {
             session: self.session.clone(),
@@ -94,6 +108,7 @@ impl SessionQueue {
             payload,
             auth: self.auth.clone(),
             pending: self.pending.clone(),
+            _kept: kept,
         };
         // A refused send drops the event, which gives its slot back.
         self.tx.send(item).is_ok()

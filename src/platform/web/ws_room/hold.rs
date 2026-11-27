@@ -31,7 +31,7 @@ pub(super) fn keep(ctx: &SessionCtx, room: &Arc<RoomHandle>, seat: Seat, nonce: 
     lane().spawn(async move {
         let end = wait(seat, asked, hold, || hub.release(&owner, &project, &room_id, &session, &nonce)).await;
         if let Some((seat, reason)) = end {
-            seat.queue.raise(DISCONNECT_EVENT, json!({ "reason": reason }));
+            seat.raise_last(DISCONNECT_EVENT, json!({ "reason": reason }));
         }
     });
 }

@@ -65,7 +65,7 @@ pub(super) async fn handle_ws_room(mut ctx: SessionCtx, pass: Pass, mut socket: 
         return hold::keep(&ctx, &room, seat, nonce, user, hold);
     }
     // Queued behind every event this socket sent, and never refused.
-    seat.queue.raise(DISCONNECT_EVENT, json!({ "reason": reason }));
+    seat.raise_last(DISCONNECT_EVENT, json!({ "reason": reason }));
 }
 
 /// Take a new seat: admission, the join, and the room loop if none runs.
