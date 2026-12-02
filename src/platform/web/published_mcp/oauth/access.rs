@@ -4,7 +4,9 @@
 //! Claims are the approved app token's — `sub`, `roles` and whatever the
 //! app signed — without its own `iat exp nbf iss aud jti _zf_public`, plus
 //! `iss` and `aud` (both the connect URL), `iat`, `exp` (an hour), `jti`,
-//! `client_id` and `scope`. The header says `typ: at+jwt`. A webhook's
+//! `client_id`, `client_name` (the name the sign-in showed; omitted when the
+//! client gave none, never the app's own) and `scope`. The header says
+//! `typ: at+jwt`. A webhook's
 //! `--auth jwt` refuses `at+jwt` and an `aud` that is a connect URL
 //! (`sign::is_platform_audience`), so an access token never opens a `jwt`
 //! webhook, and the app's own session token (no `at+jwt`) never opens an
@@ -17,11 +19,13 @@ use crate::pipeline::nodes::basic::auth::sign;
 use crate::platform::services::published_oauth::{ACCESS_TTL, now_unix};
 
 /// The claims of the app's token that the access token does not carry over.
-const DROPPED: [&str; 7] = ["iat", "exp", "nbf", "iss", "aud", "jti", "_zf_public"];
+/// `client_name` is the server's word about the client, so an app claim of
+/// that name never passes.
+const DROPPED: [&str; 8] = ["iat", "exp", "nbf", "iss", "aud", "jti", "_zf_public", "client_name"];
 const TYP: &str = "at+jwt";
 
 /// Signs an access token for `claims` (the approval's snapshot).
-pub(super) fn mint(secret: &Value, claims: &Value, issuer: &str, client_id: &str, scope: &str) -> Result<String, String> {
+pub(super) fn mint(secret: &Value, claims: &Value, issuer: &str, client_id: &str, client_name: &str, scope: &str) -> Result<String, String> {
     let (algorithm, key) = sign::encoding_key(secret).map_err(|e| e.to_string())?;
     let mut out: Map<String, Value> = claims
         .as_object()
@@ -38,6 +42,9 @@ pub(super) fn mint(secret: &Value, claims: &Value, issuer: &str, client_id: &str
         ("scope", json!(scope)),
     ] {
         out.insert(key.to_string(), value);
+    }
+    if !client_name.is_empty() {
+        out.insert("client_name".to_string(), json!(client_name));
     }
     let mut header = Header::new(algorithm);
     header.typ = Some(TYP.to_string());
@@ -88,14 +95,26 @@ mod tests {
     #[test]
     fn an_access_token_opens_its_route_only() {
         let app = json!({ "sub": "reader-1", "roles": ["reader"], "aud": "app", "exp": 1, "iat": 1, "_zf_public": ["roles"] });
-        let token = mint(&secret(), &app, R, "zfc_aaaaaaaaaaaaaaaaaaaaaaaaaa", "mcp").unwrap();
+        let token = mint(&secret(), &app, R, "zfc_aaaaaaaaaaaaaaaaaaaaaaaaaa", "", "mcp").unwrap();
         let claims = verify_access(&secret(), &token, R).unwrap();
         assert_eq!(claims["sub"], "reader-1");
+        assert!(claims.get("client_name").is_none(), "no name given, none claimed");
         assert_eq!(claims["roles"], json!(["reader"]));
         assert_eq!(claims["aud"], R);
         assert!(claims.get("_zf_public").is_none());
         assert!(matches!(verify_access(&secret(), &token, "http://library.site-a.localhost/_mcp/other"), Err(AccessRefusal::Token(_))));
         assert!(matches!(verify_access(&json!({ "secret": uuid::Uuid::new_v4().to_string() }), &token, R), Err(AccessRefusal::Token(_))));
+    }
+
+    #[test]
+    fn an_access_token_names_its_client_and_the_app_cannot() {
+        let app = json!({ "sub": "reader-1", "client_name": "spoofed", "client_id": "spoofed" });
+        let token = mint(&secret(), &app, R, "zfc_aaaaaaaaaaaaaaaaaaaaaaaaaa", "Reader app", "mcp").unwrap();
+        let claims = verify_access(&secret(), &token, R).unwrap();
+        assert_eq!(claims["client_name"], "Reader app");
+        assert_eq!(claims["client_id"], "zfc_aaaaaaaaaaaaaaaaaaaaaaaaaa");
+        let unnamed = mint(&secret(), &app, R, "zfc_aaaaaaaaaaaaaaaaaaaaaaaaaa", "", "mcp").unwrap();
+        assert!(verify_access(&secret(), &unnamed, R).unwrap().get("client_name").is_none(), "the app's own claim never passes");
     }
 
     #[test]

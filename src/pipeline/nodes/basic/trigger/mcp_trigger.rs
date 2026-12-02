@@ -22,6 +22,10 @@
 //! | `--login` | with `oauth` | the app's own login path, where a person signs in |
 //! | `--role` | no | a role of the token (`jwt`, `oauth`) allowed in, repeated |
 //! | `--errors` | no | `show` or `hide`: what a failed run reveals in the tool error |
+//! | `--tool-title` | no | the tool's display name (`title`); config `tool_title`, since `title` is the node's label |
+//! | `--read-only` | no | switch: `readOnlyHint` — the tool changes nothing |
+//! | `--destructive` | no | switch: `destructiveHint` — it may change or remove what exists; never with `--read-only` |
+//! | `--instructions` | no | the route server's `instructions` at `initialize`; at most one tool of a route |
 //!
 //! # The answer: `mcp: { route, tool_name, arguments, auth }`
 //!
@@ -96,6 +100,36 @@ pub fn definition() -> NodeDefinition {
             ..Default::default()
         },
         DslFlag {
+            flag: "--tool-title".to_string(),
+            config_key: "tool_title".to_string(),
+            description: "The tool's display name, as a client shows it (\"Search the library\"); --name stays what agents call.".to_string(),
+            kind: DslFlagKind::Scalar,
+            value: "text".to_string(),
+            ..Default::default()
+        },
+        DslFlag {
+            flag: "--read-only".to_string(),
+            config_key: "read_only".to_string(),
+            description: "The tool changes nothing (readOnlyHint): clients may run it without asking. Never with --destructive.".to_string(),
+            kind: DslFlagKind::Bool,
+            ..Default::default()
+        },
+        DslFlag {
+            flag: "--destructive".to_string(),
+            config_key: "destructive".to_string(),
+            description: "The tool may change or remove what exists (destructiveHint): clients ask before running it. Never with --read-only.".to_string(),
+            kind: DslFlagKind::Bool,
+            ..Default::default()
+        },
+        DslFlag {
+            flag: "--instructions".to_string(),
+            config_key: "instructions".to_string(),
+            description: "What the route's server tells a client as it connects: a short map of its tools and how to use them. At most one tool of a route carries it; activation refuses a second.".to_string(),
+            kind: DslFlagKind::Scalar,
+            value: "text".to_string(),
+            ..Default::default()
+        },
+        DslFlag {
             flag: "--parameter".to_string(),
             config_key: "schema".to_string(),
             description: "One argument of the tool, repeated: name:type! plus an optional description, as on trigger.function. \
@@ -135,7 +169,11 @@ pub fn definition() -> NodeDefinition {
         NodeFieldDef { name: "route".to_string(), label: "Route".to_string(), field_type: NodeFieldType::Text, help: Some("The server's path under /_mcp, e.g. /shop.".to_string()), ..Default::default() },
         NodeFieldDef { name: "__webhook_public_url".to_string(), label: "Server URL".to_string(), field_type: NodeFieldType::CopyUrl, help: Some("The URL an MCP client connects to.".to_string()), ..Default::default() },
         NodeFieldDef { name: "name".to_string(), label: "Tool Name".to_string(), field_type: NodeFieldType::Text, help: Some("The tool name agents call; unique on its route.".to_string()), ..Default::default() },
+        NodeFieldDef { name: "tool_title".to_string(), label: "Tool Title".to_string(), field_type: NodeFieldType::Text, help: Some("The display name a client shows; optional.".to_string()), ..Default::default() },
         NodeFieldDef { name: "description".to_string(), label: "Description".to_string(), field_type: NodeFieldType::Textarea, help: Some("What the tool does and when an agent should call it.".to_string()), rows: Some(3), span: Some("full".to_string()), ..Default::default() },
+        NodeFieldDef { name: "read_only".to_string(), label: "Read-only".to_string(), field_type: NodeFieldType::Checkbox, default_value: Some(json!(false)), help: Some("The tool changes nothing; clients may run it without asking.".to_string()), ..Default::default() },
+        NodeFieldDef { name: "destructive".to_string(), label: "Destructive".to_string(), field_type: NodeFieldType::Checkbox, default_value: Some(json!(false)), help: Some("The tool may change or remove what exists; clients ask first. Never with Read-only.".to_string()), ..Default::default() },
+        NodeFieldDef { name: "instructions".to_string(), label: "Server Instructions".to_string(), field_type: NodeFieldType::Textarea, help: Some("What the route's server tells a client as it connects. At most one tool of a route carries it.".to_string()), rows: Some(3), span: Some("full".to_string()), ..Default::default() },
         NodeFieldDef {
             name: "schema".to_string(),
             label: "Arguments".to_string(),
@@ -216,6 +254,10 @@ pub fn definition() -> NodeDefinition {
                 "route": { "type": "string", "description": "The path the MCP server answers on. Starts with /; never /_…." },
                 "name": { "type": "string", "description": "The tool name, unique on its route." },
                 "description": { "type": "string", "description": "What the tool does and when an agent should call it." },
+                "tool_title": { "type": "string", "description": "The tool's display name, as a client shows it." },
+                "read_only": { "type": "boolean", "description": "The tool changes nothing (readOnlyHint). Never with destructive." },
+                "destructive": { "type": "boolean", "description": "The tool may change or remove what exists (destructiveHint). Never with read_only." },
+                "instructions": { "type": "string", "description": "What the route's server tells a client as it connects; at most one tool of a route carries it." },
                 "schema": { "type": "object", "description": "JSON Schema object of the tool's arguments." },
                 "auth": { "type": "string", "enum": AUTH_MODES, "description": "none, jwt, api_key or oauth; the same on every tool of a route." },
                 "login": { "type": "string", "description": "With oauth: the app's login path, e.g. /auth/login." },
@@ -229,13 +271,15 @@ pub fn definition() -> NodeDefinition {
         layout: vec![
             LayoutItem::Field("route".to_string()),
             LayoutItem::Field("__webhook_public_url".to_string()),
-            LayoutItem::Field("name".to_string()),
+            LayoutItem::Row { row: vec![LayoutItem::Field("name".to_string()), LayoutItem::Field("tool_title".to_string())] },
             LayoutItem::Field("description".to_string()),
+            LayoutItem::Row { row: vec![LayoutItem::Field("read_only".to_string()), LayoutItem::Field("destructive".to_string())] },
             LayoutItem::Field("schema".to_string()),
             LayoutItem::Row { row: vec![LayoutItem::Field("auth".to_string()), LayoutItem::Field("credential_id".to_string())] },
             LayoutItem::Field("login".to_string()),
             LayoutItem::Field("role".to_string()),
             LayoutItem::Field("errors".to_string()),
+            LayoutItem::Field("instructions".to_string()),
         ],
         ai_tool: Default::default(),
         examples: vec![
@@ -275,6 +319,16 @@ pub struct Config {
     pub login: String,
     #[serde(default)]
     pub errors: String,
+    /// `--tool-title`: the display name; `title` stays the node's own label.
+    #[serde(default)]
+    pub tool_title: String,
+    #[serde(default)]
+    pub read_only: bool,
+    #[serde(default)]
+    pub destructive: bool,
+    /// `--instructions`: the route server's word to a connecting client.
+    #[serde(default)]
+    pub instructions: String,
 }
 
 /// The tool's input schema: the declared `--parameter`s, an open object when

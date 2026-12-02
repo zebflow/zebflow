@@ -9,7 +9,7 @@ use axum::http::{HeaderMap, Method, Uri};
 use axum::response::Response;
 use rmcp::model::{
     CallToolRequestParams, CallToolResult, Content, Implementation, ListToolsResult,
-    PaginatedRequestParams, ServerCapabilities, ServerInfo, Tool,
+    PaginatedRequestParams, ServerCapabilities, ServerInfo, Tool, ToolAnnotations,
 };
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData as McpError, RoleServer, ServerHandler};
@@ -55,17 +55,41 @@ pub(super) struct PublishedServer {
 
 fn tool_of(spec: &McpTriggerSpec) -> Tool {
     let input_schema = spec.input_schema.as_object().cloned().unwrap_or_default();
+    let title = (!spec.tool_title.is_empty()).then(|| spec.tool_title.clone());
     Tool {
         name: spec.tool_name.clone().into(),
-        title: None,
+        title: title.clone(),
         description: (!spec.tool_description.is_empty()).then(|| spec.tool_description.clone().into()),
         input_schema: Arc::new(input_schema),
         output_schema: None,
-        annotations: None,
+        annotations: annotations_of(spec, title),
         execution: None,
         icons: None,
         meta: None,
     }
+}
+
+/// `--tool-title`, `--read-only`, `--destructive` as MCP tool annotations;
+/// none when the tool declares none. A destructive tool is not read-only.
+fn annotations_of(spec: &McpTriggerSpec, title: Option<String>) -> Option<ToolAnnotations> {
+    if title.is_none() && !spec.read_only && !spec.destructive {
+        return None;
+    }
+    let mut annotations = ToolAnnotations { title, ..ToolAnnotations::default() };
+    if spec.read_only {
+        annotations.read_only_hint = Some(true);
+    }
+    if spec.destructive {
+        annotations.read_only_hint = Some(false);
+        annotations.destructive_hint = Some(true);
+    }
+    Some(annotations)
+}
+
+/// The route's `--instructions`: the one tool that carries them (activation
+/// allows one); the first in order should an older snapshot hold two.
+fn instructions_of(tools: &[PublishedTool]) -> Option<String> {
+    tools.iter().map(|t| t.spec.instructions.as_str()).find(|i| !i.is_empty()).map(str::to_string)
 }
 
 impl ServerHandler for PublishedServer {
@@ -80,7 +104,7 @@ impl ServerHandler for PublishedServer {
                 icons: None,
                 website_url: None,
             },
-            instructions: None,
+            instructions: instructions_of(&self.tools),
             ..Default::default()
         }
     }
@@ -112,5 +136,31 @@ impl ServerHandler for PublishedServer {
             return Ok(CallToolResult::error(vec![Content::text(problem.to_string())]));
         }
         Ok(run::run(self, tool, arguments).await)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(name: &str) -> McpTriggerSpec {
+        McpTriggerSpec { tool_name: name.to_string(), input_schema: serde_json::json!({ "type": "object" }), ..McpTriggerSpec::default() }
+    }
+
+    /// `--tool-title`, `--read-only` and `--destructive` reach the listed tool;
+    /// a tool that declares none carries no annotations at all.
+    #[test]
+    fn a_tool_lists_its_title_and_marks() {
+        let plain = tool_of(&spec("note"));
+        assert!(plain.title.is_none() && plain.annotations.is_none());
+
+        let find = tool_of(&McpTriggerSpec { tool_title: "Find a title".into(), read_only: true, ..spec("find") });
+        assert_eq!(find.title.as_deref(), Some("Find a title"));
+        let marks = find.annotations.expect("annotations");
+        assert_eq!((marks.title.as_deref(), marks.read_only_hint, marks.destructive_hint), (Some("Find a title"), Some(true), None));
+
+        let listed = serde_json::to_value(tool_of(&McpTriggerSpec { destructive: true, ..spec("lend") })).unwrap();
+        assert_eq!(listed["annotations"], serde_json::json!({ "readOnlyHint": false, "destructiveHint": true }));
+        assert!(listed.get("title").is_none(), "{listed}");
     }
 }

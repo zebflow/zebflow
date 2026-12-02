@@ -18,6 +18,7 @@ fn service() -> (tempfile::TempDir, PublishedOAuthService) {
 fn code(family: &str) -> Code {
     Code {
         client_id: "zfc_aaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
+        client_name: "Reader app".into(),
         redirect_uri: "https://client.example/cb".into(),
         challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM".into(),
         resource: "https://library.example/_mcp/library".into(),
@@ -32,6 +33,7 @@ fn refresh(family: &str) -> Refresh {
     Refresh {
         family: family.into(),
         client_id: "zfc_aaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
+        client_name: "Reader app".into(),
         resource: "https://library.example/_mcp/library".into(),
         issuer: "https://library.example/_mcp/library".into(),
         scope: "mcp".into(),
@@ -52,10 +54,19 @@ fn a_code_is_spent_once_and_its_replay_revokes_the_family() {
 }
 
 #[test]
+fn a_family_stored_before_client_names_reads_with_none() {
+    let mut stored = serde_json::to_value(refresh("fam-old")).unwrap();
+    stored.as_object_mut().unwrap().remove("client_name");
+    let read: Refresh = serde_json::from_value(stored).unwrap();
+    assert_eq!(read.client_name, "", "then the access token carries no client_name");
+}
+
+#[test]
 fn a_refresh_token_rotates_and_a_replay_kills_the_family() {
     let (_dir, oauth) = service();
     let r1 = oauth.issue_refresh(O, P, ROUTE, &refresh("fam-r")).unwrap();
     let Spent::Fresh(first) = oauth.rotate_refresh(O, P, ROUTE, &r1).unwrap() else { panic!("r1 is live") };
+    assert_eq!(first.client_name, "Reader app", "the client's name rides the family");
     let r2 = oauth.issue_refresh(O, P, ROUTE, &first).unwrap();
     assert_eq!(oauth.rotate_refresh(O, P, ROUTE, &r1).unwrap(), Spent::Refused, "r1 is spent");
     assert_eq!(oauth.rotate_refresh(O, P, ROUTE, &r2).unwrap(), Spent::Refused, "and its replay revoked r2's family");

@@ -496,6 +496,46 @@ async fn activation_refuses_a_second_tool_name_and_mixed_auth_on_one_route() {
     assert!(refused.to_string().contains("--auth"), "{refused}");
 }
 
+/// A route's server greets a client with the `--instructions` one of its tools
+/// carries, and lists each tool's `--tool-title` and read-only or destructive
+/// mark; a second tool carrying instructions on the route is refused at
+/// activation, naming both pipelines.
+#[tokio::test]
+async fn a_route_greets_with_its_instructions_and_lists_titles_and_marks() {
+    let root = temp_dir("published-mcp-instructions");
+    let app = app_at(&root).await;
+    let cookie = login(&app).await;
+    addressing(&app, &cookie, json!({ "hosts": [], "routes": [], "disabled": ["files", "ms"] })).await;
+    publish(&app, &cookie, "library-find", r#"| trigger.mcp --route /library --name find --tool-title "Find a title" --read-only --instructions "Call find before lend." --auth none | web.response.send --body ok"#).await;
+    publish(&app, &cookie, "library-lend", r#"| trigger.mcp --route /library --name lend --destructive --auth none | web.response.send --body ok"#).await;
+    publish(&app, &cookie, "shop-browse", r#"| trigger.mcp --route /shop --name browse --auth none | web.response.send --body ok"#).await;
+    let library = format!("/mcp/{OWNER}/{PROJECT}/library");
+
+    let (status, init) = rpc(&app, &library, None, &[], initialize()).await;
+    assert_eq!(status, StatusCode::OK, "{init}");
+    assert_eq!(init["result"]["instructions"], json!("Call find before lend."), "{init}");
+    let (_, init) = rpc(&app, &format!("/mcp/{OWNER}/{PROJECT}/shop"), None, &[], initialize()).await;
+    assert!(init["result"]["instructions"].is_null(), "a route whose tools carry none: {init}");
+
+    let (_, listed) = rpc(&app, &library, None, &[], list()).await;
+    let tool = |name: &str| listed["result"]["tools"].as_array().and_then(|t| t.iter().find(|t| t["name"] == name)).cloned().unwrap_or(Value::Null);
+    assert_eq!(tool("find")["title"], json!("Find a title"), "{listed}");
+    assert_eq!(tool("find")["annotations"], json!({ "title": "Find a title", "readOnlyHint": true }), "{listed}");
+    assert_eq!(tool("lend")["annotations"], json!({ "readOnlyHint": false, "destructiveHint": true }), "{listed}");
+
+    let registered = dsl(&app, &cookie, r#"register pipelines/tests/library-guide -- | trigger.mcp --route /library --name guide --instructions "Something else." --auth none | web.response.send --body ok"#).await;
+    assert_eq!(registered["ok"], json!(true), "{registered}");
+    let refused = dsl(&app, &cookie, "activate pipeline pipelines/tests/library-guide.zf.json").await;
+    let text = refused.to_string();
+    assert_ne!(refused["ok"], json!(true), "{refused}");
+    assert!(text.contains("one set of instructions"), "{refused}");
+    assert!(text.contains("pipelines/tests/library-find.zf.json") && text.contains("pipelines/tests/library-guide.zf.json"), "names both pipelines: {refused}");
+    let refused = dsl(&app, &cookie, r#"register pipelines/tests/library-wipe -- | trigger.mcp --route /library --name wipe --read-only --destructive --auth none | web.response.send --body ok"#).await;
+    let activated = if refused["ok"] == json!(true) { dsl(&app, &cookie, "activate pipeline pipelines/tests/library-wipe.zf.json").await } else { refused };
+    assert_ne!(activated["ok"], json!(true), "read-only and destructive together: {activated}");
+    assert!(activated.to_string().contains("--read-only and --destructive"), "{activated}");
+}
+
 /// What a served site and a file host never answer: a path with a segment
 /// starting with `.` (the generator's manifest names template paths), except
 /// `/.well-known/…`.

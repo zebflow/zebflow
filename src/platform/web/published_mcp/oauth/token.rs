@@ -84,6 +84,7 @@ pub(super) fn token(ctx: &Ctx<'_>, headers: &HeaderMap, body: &Bytes) -> Respons
             Refresh {
                 family: code.family,
                 client_id: code.client_id,
+                client_name: code.client_name,
                 resource: code.resource,
                 issuer: code.issuer,
                 scope: code.scope,
@@ -147,7 +148,7 @@ fn issue(ctx: &Ctx<'_>, refresh: &Refresh) -> Response {
         eprintln!("warning: MCP route {} of {}/{}: --credential '{}' is not a jwt_signing_key", ctx.route, ctx.owner, ctx.project, ctx.spec.auth_credential);
         return oauth_error(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "this server cannot sign tokens; its owner can see why");
     };
-    let access_token = match access::mint(&credential.secret, &refresh.claims, &refresh.issuer, &refresh.client_id, &refresh.scope) {
+    let access_token = match access::mint(&credential.secret, &refresh.claims, &refresh.issuer, &refresh.client_id, &refresh.client_name, &refresh.scope) {
         Ok(token) => token,
         Err(reason) => {
             eprintln!("warning: MCP route {} of {}/{}: access token not signed: {reason}", ctx.route, ctx.owner, ctx.project);

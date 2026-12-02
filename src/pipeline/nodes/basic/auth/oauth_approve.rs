@@ -208,6 +208,7 @@ impl NodeHandler for Node {
         })?;
         let code = Code {
             client_id: ticket.client_id.clone(),
+            client_name: ticket.client_name.clone(),
             redirect_uri: ticket.redirect_uri.clone(),
             challenge: ticket.challenge.clone(),
             resource: ticket.resource.clone(),

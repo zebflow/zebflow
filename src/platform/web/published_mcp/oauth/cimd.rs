@@ -119,10 +119,19 @@ pub(super) fn parse_document(client_id: &str, bytes: &[u8]) -> Result<CimdClient
     if document.get("client_id").and_then(Value::as_str) != Some(client_id) {
         return Err("the client's metadata document names another client_id".to_string());
     }
+    // A client may prefer another method and still list `none` among the ones it
+    // supports (ChatGPT prefers private_key_jwt and lists none): it is a public
+    // client here, and PKCE binds its code.
     if let Some(method) = document.get("token_endpoint_auth_method").and_then(Value::as_str)
         && method != "none"
     {
-        return Err(format!("token_endpoint_auth_method '{method}' is not offered; public clients use none"));
+        let supports_none = document
+            .get("token_endpoint_auth_methods_supported")
+            .and_then(Value::as_array)
+            .is_some_and(|methods| methods.iter().any(|m| m.as_str() == Some("none")));
+        if !supports_none {
+            return Err(format!("token_endpoint_auth_method '{method}' is not offered; public clients use none"));
+        }
     }
     let redirect_uris: Vec<String> = document
         .get("redirect_uris")
@@ -158,6 +167,12 @@ mod tests {
         assert!(parse_document(ID, other.to_string().as_bytes()).is_err(), "a document for another id is refused");
         let secret = json!({ "client_id": ID, "redirect_uris": ["https://client.example/cb"], "token_endpoint_auth_method": "private_key_jwt" });
         assert!(parse_document(ID, secret.to_string().as_bytes()).is_err());
+        let prefers_a_key_but_takes_none = json!({ "client_id": ID, "redirect_uris": ["https://client.example/cb"], "token_endpoint_auth_method": "private_key_jwt",
+            "token_endpoint_auth_methods_supported": ["none", "private_key_jwt"] });
+        assert!(parse_document(ID, prefers_a_key_but_takes_none.to_string().as_bytes()).is_ok(), "a client that also supports none is a public client");
+        let key_only = json!({ "client_id": ID, "redirect_uris": ["https://client.example/cb"], "token_endpoint_auth_method": "private_key_jwt",
+            "token_endpoint_auth_methods_supported": ["private_key_jwt"] });
+        assert!(parse_document(ID, key_only.to_string().as_bytes()).is_err());
         let bad = json!({ "client_id": ID, "redirect_uris": ["http://client.example/cb"] });
         assert!(parse_document(ID, bad.to_string().as_bytes()).is_err());
     }

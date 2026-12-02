@@ -28,7 +28,13 @@ For the ChatGPT and claude.ai connectors, which sign in with OAuth, a route
 declares `--auth oauth --credential <jwt key> --login /auth/login`: the route
 is its own OAuth server, people sign in on the app's login page (which ends in
 `auth.oauth.approve`), and the connector receives the app's tokens —
-`help("pipeline/examples/mcp-oauth-login")`.
+`help("pipeline/examples/mcp-oauth-login")`. Their claims reach each run as
+`input.mcp.auth`, with `client_id` and `client_name` naming the connection.
+
+What a client reads besides `--name` and `--description`: `--tool-title` (a
+display name), `--read-only` or `--destructive` (clients run the first freely
+and ask before the second; never both), and `--instructions` — the server's
+short word to a connecting client, carried by at most one tool of a route.
 
 That matters because agents should operate with clear boundaries:
 

@@ -150,7 +150,7 @@ pub struct WsClientTriggerSpec {
 /// One extracted `trigger.mcp` from an active compiled pipeline: one tool of
 /// the published MCP server on its route (`published-mcp.md`). Read only by
 /// that route's server, never by the project's dev MCP.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct McpTriggerSpec {
     pub node_id: String,
     /// The route the server answers on, normalized (`/shop`), relative to
@@ -174,6 +174,20 @@ pub struct McpTriggerSpec {
     /// `show` or `hide`; empty means the project decides.
     #[serde(default)]
     pub errors: String,
+    /// `--instructions`: what the route's server tells a client as it
+    /// connects (`initialize`). At most one tool of a route carries it.
+    #[serde(default)]
+    pub instructions: String,
+    /// `--tool-title`: the tool's display name; empty means none.
+    #[serde(default)]
+    pub tool_title: String,
+    /// `--read-only`: the tool changes nothing (`readOnlyHint`).
+    #[serde(default)]
+    pub read_only: bool,
+    /// `--destructive`: the tool may change or remove what exists
+    /// (`destructiveHint`); never with `read_only`.
+    #[serde(default)]
+    pub destructive: bool,
 }
 
 impl McpTriggerSpec {
@@ -702,6 +716,13 @@ fn mcp_trigger_spec(
     }
     let errors = choice(&text("errors"), &webhook::ERRORS_MODES, "", "--errors", code)
         .map_err(|err| trigger_refused(meta, node, err))?;
+    let switch = |key: &str| node.config.get(key).and_then(serde_json::Value::as_bool).unwrap_or(false);
+    let (read_only, destructive) = (switch("read_only"), switch("destructive"));
+    if read_only && destructive {
+        return Err(refuse(
+            "--read-only and --destructive contradict: a tool that changes nothing cannot remove anything; keep one".to_string(),
+        ));
+    }
     Ok(McpTriggerSpec {
         node_id: node.id.clone(),
         route: mcp_trigger::normalize_route(&raw_route),
@@ -713,6 +734,10 @@ fn mcp_trigger_spec(
         auth_required_role,
         login,
         errors: errors.to_string(),
+        instructions: text("instructions"),
+        tool_title: text("tool_title"),
+        read_only,
+        destructive,
     })
 }
 
@@ -1371,6 +1396,26 @@ mod trigger_tests {
             let err = compile(dsl).err().unwrap_or_else(|| panic!("accepted: {dsl}"));
             assert_eq!(err.code, "FW_NODE_TRIGGER_MCP_CONFIG", "{dsl}");
         }
+    }
+
+    /// `--instructions`, `--tool-title`, `--read-only` and `--destructive`
+    /// reach the spec; a tool cannot be both read-only and destructive.
+    #[test]
+    fn a_tool_carries_its_title_marks_and_the_servers_instructions() {
+        let spec = compile(
+            "| trigger.mcp --route /library --name search --auth none --tool-title \"Search the library\" --read-only --instructions \"Read the guide tool first.\"",
+        )
+        .expect("compiles")
+        .mcp_triggers[0]
+        .clone();
+        assert_eq!(spec.tool_title, "Search the library");
+        assert_eq!(spec.instructions, "Read the guide tool first.");
+        assert!(spec.read_only && !spec.destructive);
+        let plain = compile("| trigger.mcp --route /library --name search --auth none").expect("compiles").mcp_triggers[0].clone();
+        assert!(plain.tool_title.is_empty() && plain.instructions.is_empty() && !plain.read_only && !plain.destructive);
+        let err = compile("| trigger.mcp --route /library --name wipe --auth none --read-only --destructive").err().expect("refused");
+        assert_eq!(err.code, "FW_NODE_TRIGGER_MCP_CONFIG");
+        assert!(err.message.contains("--read-only and --destructive"), "{}", err.message);
     }
 
     #[test]

@@ -1377,6 +1377,15 @@ impl ProjectService {
                         ),
                     ));
                 }
+                if !other.instructions.is_empty() && !spec.instructions.is_empty() {
+                    return Err(PlatformError::new(
+                        "PLATFORM_PIPELINE_MCP_INSTRUCTIONS_TAKEN",
+                        format!(
+                            "MCP route {} is one server with one set of instructions: tool '{}' of pipeline '{}' already carries --instructions; tool '{}' of pipeline '{}' cannot carry a second — keep them on one tool",
+                            spec.route, other.tool_name, file, spec.tool_name, candidate.file_rel_path
+                        ),
+                    ));
+                }
                 if other.guard() != spec.guard() {
                     return Err(PlatformError::new(
                         "PLATFORM_PIPELINE_MCP_AUTH_MIXED",

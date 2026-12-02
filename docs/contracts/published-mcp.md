@@ -47,6 +47,22 @@ A project has two MCPs, and they are never mixed:
   [Node Conventions](./node-conventions.md) §4), and `pipeline_check` warns on
   every path from `trigger.mcp` that ends without one.
 
+### What a client reads (amended 2026-12-01)
+
+| Flag | MCP field | Rule |
+| --- | --- | --- |
+| `--tool-title "Find a title"` | the tool's `title` and `annotations.title` | config `tool_title`; the node's own `title` stays its label in the editor |
+| `--read-only` | `annotations.readOnlyHint: true` | the tool changes nothing |
+| `--destructive` | `annotations.readOnlyHint: false`, `destructiveHint: true` | it may change or remove what exists; with `--read-only` refused at activation |
+| `--instructions "…"` | the server's `instructions` at `initialize` | at most one active tool of a route carries it; a second is refused at activation (`PLATFORM_PIPELINE_MCP_INSTRUCTIONS_TAKEN`, naming both pipelines) |
+
+A tool that declares none of the first three lists no `title` and no
+`annotations`; a route whose tools carry no `--instructions` sends none.
+Evidence: `published_mcp/server.rs` tests, `pipeline_runtime.rs`
+`a_tool_carries_its_title_marks_and_the_servers_instructions`, and
+`tests/platform/published_mcp.rs`
+`a_route_greets_with_its_instructions_and_lists_titles_and_marks`.
+
 ## `--auth oauth`
 
 ```
@@ -79,12 +95,19 @@ A project has two MCPs, and they are never mixed:
 - No token: 401 with `WWW-Authenticate: Bearer resource_metadata="…", scope="mcp"`
   (`error="invalid_token"` when one was sent); a missing role is 403.
 - Clients: a client ID metadata document (an `https` `client_id`, fetched
-  under the outbound policy) or RFC 7591 registration; public clients only,
-  PKCE S256 only, `resource` (RFC 8707) checked, `iss` on every authorization
+  under the outbound policy) or RFC 7591 registration; public clients only
+  (a document that prefers another method is accepted when its
+  `token_endpoint_auth_methods_supported` lists `none`), PKCE S256 only, `resource` (RFC 8707) checked, `iss` on every authorization
   response (RFC 9207), redirect URIs matched exactly (a loopback port aside).
 - The access token is a JWT (`typ: at+jwt`) of the approved app token's claims
   plus `iss`, `aud` = R, `exp` (1 h), `jti`, `client_id`, `scope`; it opens this
   route only — never another route, never a `jwt` webhook.
+- It also carries `client_name`: the client's name as the sign-in showed it
+  (`?client=`), kept on the code and the refresh family so a refreshed token
+  names it too; omitted when the client gave none. An app claim of that name
+  never passes. So a tool's run can tell connections apart and name them
+  (`input.mcp.auth.client_id`, `input.mcp.auth.client_name`) (amended
+  2026-12-01; evidence: `oauth/access.rs` and `services/published_oauth` tests).
 
 ## Rules
 

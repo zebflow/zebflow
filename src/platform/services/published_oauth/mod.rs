@@ -77,6 +77,10 @@ pub struct Ticket {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Code {
     pub client_id: String,
+    /// The client's name as the sign-in showed it; it becomes the access
+    /// token's `client_name` (omitted when empty).
+    #[serde(default)]
+    pub client_name: String,
     pub redirect_uri: String,
     pub challenge: String,
     pub resource: String,
@@ -92,6 +96,9 @@ pub struct Code {
 pub struct Refresh {
     pub family: String,
     pub client_id: String,
+    /// Kept from the sign-in, so a refreshed access token names its client too.
+    #[serde(default)]
+    pub client_name: String,
     pub resource: String,
     pub issuer: String,
     pub scope: String,
