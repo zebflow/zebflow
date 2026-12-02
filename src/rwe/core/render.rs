@@ -212,8 +212,16 @@ pub fn render(
         &ssr.html,
         &compiled.compile_options.runtime_libraries,
     ));
-    let transpiled_client =
-        transpile_client_cached(&compiled.client_module_source, compiled.deno_timeout_ms)?;
+    // `export const page = { hydrate: "off" }`: the page is its server markup
+    // and nothing more — no client program, no page state for one to read.
+    // A page-level switch, read from the page's own config: the `hydrate="off"`
+    // attribute marks one block as server-only and never the whole page.
+    let hydrates = !page_hydrate_off(&ssr.page_config);
+    let transpiled_client = if hydrates {
+        transpile_client_cached(&compiled.client_module_source, compiled.deno_timeout_ms)?
+    } else {
+        String::new()
+    };
     let ssr_ms = started.elapsed().as_millis();
 
     // The browser gets the page's state without the request
@@ -225,11 +233,15 @@ pub fn render(
         )
     })?;
 
-    let body_content = format!(
-        "<div id=\"{ROOT_ID}\">{}</div><script type=\"application/json\" id=\"{PAYLOAD_ID}\">{}</script>",
-        ssr.html,
-        escape_json_script(&payload_json)
-    );
+    let body_content = if hydrates {
+        format!(
+            "<div id=\"{ROOT_ID}\">{}</div><script type=\"application/json\" id=\"{PAYLOAD_ID}\">{}</script>",
+            ssr.html,
+            escape_json_script(&payload_json)
+        )
+    } else {
+        format!("<div id=\"{ROOT_ID}\">{}</div>", ssr.html)
+    };
 
     let site = SiteContext::from_state(vars);
     let mut html = build_document_shell(&ssr.page_config, &body_content, &site);
@@ -245,7 +257,7 @@ pub fn render(
         }
     }
 
-    let js = build_client_module(&transpiled_client, &zeb_preamble);
+    let js = if hydrates { build_client_module(&transpiled_client, &zeb_preamble) } else { String::new() };
 
     Ok(RenderOutput {
         html,
@@ -907,6 +919,11 @@ fn stable_hash_u64(input: &str) -> u64 {
 /// that start with `/` are made absolute with the request origin; `og:*` and
 /// `twitter:card` are defaulted from title, description and image
 /// (`docs/contracts/discoverability.md` §1).
+/// Whether the page config says `hydrate: "off"`.
+fn page_hydrate_off(page_config: &Option<Value>) -> bool {
+    page_config.as_ref().and_then(|c| c.get("hydrate")).and_then(Value::as_str) == Some("off")
+}
+
 fn build_document_shell(page_config: &Option<Value>, body_content: &str, site: &SiteContext) -> String {
     let pc = page_config.as_ref();
     let hd = pc.and_then(|p| p.get("head"));
@@ -1723,6 +1740,34 @@ mod tests {
             "expected collected inline styles in head before body content, got {}",
             output.html
         );
+    }
+
+    #[test]
+    fn a_page_whose_config_says_hydrate_off_carries_no_program_and_no_state() {
+        let page = |config: &str| CompiledTemplate {
+            engine: "rwe".to_string(),
+            source_path: Some("hydrate-off-test.tsx".to_string()),
+            runtime_mode: super::super::config::RuntimeMode::Inline,
+            deno_timeout_ms: 10_000,
+            server_module_source: format!("export const page = {config}; export default function Page(){{ return <main>STATIC_ONLY<section hydrate=\"off\">block</section></main>; }}"),
+            client_module_source: "export default function Page(){ return <main>STATIC_ONLY</main>; }".to_string(),
+            imports: Vec::new(),
+            diagnostics: Vec::new(),
+            hydrate_mode: HydrateMode::Onload,
+            compile_options: super::super::config::CompileOptions::default(),
+            detected_zeb_libs: Vec::new(),
+            inline_styles: Vec::new(),
+            dependency_paths: Default::default(),
+            worker_scripts: Vec::new(),
+            module_scripts: Vec::new(),
+        };
+        let state = json!({ "secret_looking": "only-for-the-server-render" });
+        let off = render(&page("{ hydrate: \"off\" }"), &state, &[]).expect("render off");
+        assert!(off.html.contains("STATIC_ONLY"), "the server markup is the page");
+        assert!(off.js.is_empty(), "no client program");
+        assert!(!off.html.contains(PAYLOAD_ID) && !off.html.contains("only-for-the-server-render"), "no page state: {}", off.html);
+        let on = render(&page("{}"), &state, &[]).expect("render on");
+        assert!(!on.js.is_empty() && on.html.contains(PAYLOAD_ID), "a page with a hydrate=\"off\" block still hydrates: the attribute is per block");
     }
 
     #[test]

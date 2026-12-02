@@ -72,7 +72,24 @@ fn maintenance_pool() -> &'static Mutex<MaintenancePool> {
 
 /// Any sekejap failure as a platform error under one code.
 fn store_error(code: &'static str, err: impl std::fmt::Display) -> PlatformError {
-    PlatformError::new(code, err.to_string())
+    let message = err.to_string();
+    match dropping_table(&message) {
+        // The engine names its own resume step; a project's way to finish is SQL.
+        Some(table) => PlatformError::new(
+            code,
+            format!("table `{table}` is half-deleted: a DROP TABLE did not finish, so it can no longer be read or written. Run `DROP TABLE {table}` again to finish removing it. ({message})"),
+        ),
+        None => PlatformError::new(code, message),
+    }
+}
+
+/// The table an engine error says is mid-drop (`collection `x` is DROPPING`):
+/// left that way by an interrupted DROP TABLE, which a second DROP TABLE
+/// resumes and finishes (`sekejap::Db::drop_collection`).
+fn dropping_table(message: &str) -> Option<String> {
+    let at = message.find("` is DROPPING")?;
+    let start = message[..at].rfind('`')? + 1;
+    Some(message[start..at].to_string())
 }
 
 fn get_db(data_root: &Path, owner: &str, project: &str) -> Result<Arc<Db>, PlatformError> {
@@ -1015,11 +1032,13 @@ fn live_tables(db: &Db) -> Result<Vec<SimpleTableDefinition>, PlatformError> {
         if table.is_empty() || by_table.contains_key(&table) {
             continue;
         }
-        let Some(described) = db
-            .describe(&collection)
-            .map_err(|e| store_error("PLATFORM_SEKEJAP_CATALOG", e))?
-        else {
-            continue;
+        // A half-deleted table holds nothing readable; it is left out of the
+        // catalog rather than failing the whole project's listing.
+        let described = match db.describe(&collection) {
+            Ok(Some(described)) => described,
+            Ok(None) => continue,
+            Err(e) if dropping_table(&e.to_string()).is_some() => continue,
+            Err(e) => return Err(store_error("PLATFORM_SEKEJAP_CATALOG", e)),
         };
         let row_count = match described.rows {
             Some(n) => n,
@@ -2822,11 +2841,11 @@ fn edge_tables_by_label(
         .collections()
         .map_err(|e| store_error("PLATFORM_SEKEJAP_CATALOG", e))?
     {
-        let Some(described) = db
-            .describe(&collection)
-            .map_err(|e| store_error("PLATFORM_SEKEJAP_CATALOG", e))?
-        else {
-            continue;
+        let described = match db.describe(&collection) {
+            Ok(Some(described)) => described,
+            Ok(None) => continue,
+            Err(e) if dropping_table(&e.to_string()).is_some() => continue,
+            Err(e) => return Err(store_error("PLATFORM_SEKEJAP_CATALOG", e)),
         };
         if let Some(info) = described.edge {
             let label = info.label.clone().unwrap_or_else(|| collection.clone());
@@ -3001,6 +3020,17 @@ fn json_type_name(value: &Value) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_half_deleted_table_is_named_with_the_way_to_finish_it() {
+        let engine = "engine: InvalidInput(\"collection `notes` is DROPPING (phase indexes, 1 entries removed): it holds no readable state and accepts no writes; finish it with drop_collection_step\")";
+        assert_eq!(super::dropping_table(engine).as_deref(), Some("notes"));
+        let err = super::store_error("PLATFORM_SEKEJAP_QUERY_FAILED", engine);
+        assert!(err.message.contains("Run `DROP TABLE notes` again"), "{}", err.message);
+        assert!(err.message.contains("phase indexes"), "the engine's own words are kept: {}", err.message);
+        assert_eq!(super::dropping_table("engine: no column `x` in this collection"), None);
+        assert_eq!(super::store_error("C", "plain").message, "plain");
+    }
     use super::*;
 
     fn tmp_root() -> tempfile::TempDir {

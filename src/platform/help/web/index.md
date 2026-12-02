@@ -165,6 +165,17 @@ subtree, put `hydrate` on its element:
 <section hydrate="off">…</section>         {/* server HTML only, never hydrates */}
 ```
 
+A page with no browser code at all says so in its config, and then carries no
+client program and no page state, only its server HTML:
+
+```tsx
+export const page = { hydrate: "off", head: { title: "Notes" } };
+```
+
+Its `<Link>`s are plain links, and hooks such as `useState` do nothing in the
+browser. Generated sites (`web.site.generate --path`) gain the most: the
+program is about 60 KB a page.
+
 Navigation between pages of the project is client-side through `<Link>` and
 `useRouter()`: the next page is fetched and swapped in without a full reload.
 

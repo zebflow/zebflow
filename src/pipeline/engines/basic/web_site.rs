@@ -225,6 +225,8 @@ impl BasicPipelineEngine {
         // Decided before anything is written: `skip` and `error` leave the
         // site exactly as it was — no asset, no manifest entry.
         let relinked = static_site::relink_static_html(&page_path, &rendered.html, &sources)?;
+        // The page as written: its styles and program moved to shared files (`site::shared`).
+        let (relinked, _) = site::shared::share_page_assets(&page_path, &relinked);
         let on_conflict = config.on_conflict()?;
         let skipped = site::page::conflict_status(&zebfs, &rel_path, &relinked, on_conflict.as_str())? == Some("skipped");
         // The site's origin is its folder's serve origin, never a flag.
@@ -233,7 +235,22 @@ impl BasicPipelineEngine {
             "skipped"
         } else {
             let localized = static_site::localize_static_html_assets(&site_store, &page_path, &rendered.html, sources, &asset_group)?;
-            let status = site::page::write_generated_object(&zebfs, &rel_path, &localized.html, on_conflict.as_str())?;
+            let (page_html, shared) = site::shared::share_page_assets(&page_path, &localized.html);
+            let mut assets = localized.assets.clone();
+            for file in &shared {
+                // Named by content: a file already there holds these bytes.
+                if site_store.get(&file.rel)?.is_none() {
+                    site_store.put(&file.rel, &file.bytes)?;
+                }
+                assets.push(static_site::StaticAssetRecord {
+                    path: file.rel.clone(),
+                    source_url: String::new(),
+                    kind: file.kind.to_string(),
+                    content_hash: static_site::content_hash(&file.bytes),
+                    asset_group: asset_group.clone(),
+                });
+            }
+            let status = site::page::write_generated_object(&zebfs, &rel_path, &page_html, on_conflict.as_str())?;
             let page_record = static_site::StaticPageRecord {
                 path: page_path.clone(),
                 route: route.clone(),
@@ -250,7 +267,7 @@ impl BasicPipelineEngine {
                 &template_source.id,
                 &asset_group,
                 &[page_record],
-                &localized.assets,
+                &assets,
                 false,
             )?;
             status

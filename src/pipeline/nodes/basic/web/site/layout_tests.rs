@@ -136,8 +136,14 @@ async fn a_page_site_keeps_its_keys_and_manifest() {
     assert_eq!(first["site"]["path"], "static/music/songs/one/index.html");
     assert_eq!(first["site"]["folder"], "static/music");
     assert_eq!(first["site"]["route"], "/songs/one/");
+    // The styles and the program are shared files named by content (`site::shared`):
+    // the two songs render one template, so they share one program file and one of each style.
+    let keys = site.keys("static/music");
+    let shared: Vec<&String> = keys.iter().filter(|k| k.starts_with("_assets/site/")).collect();
+    assert!(shared.iter().any(|k| k.ends_with(".css")) && shared.iter().filter(|k| k.ends_with(".mjs")).count() == 1, "{shared:?}");
+    let keys: Vec<String> = keys.into_iter().filter(|k| !k.starts_with("_assets/site/")).collect();
     assert_eq!(
-        site.keys("static/music"),
+        keys,
         [
             ".zebflow-static-site.json",
             "_assets/branding/logo.svg",

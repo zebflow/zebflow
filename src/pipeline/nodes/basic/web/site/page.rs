@@ -2,10 +2,11 @@
 //!
 //! The file-producing counterpart to `web.response.send --template`: the same
 //! RWE compile and render, but the document is written into the site folder
-//! instead of answering a request. The page opens on its own:
-//! - project `styles/main.css` is inlined when present
-//! - Tailwind CSS extracted by the RWE engine is inlined
-//! - compiled client scripts are inlined as `<script type="module">`
+//! instead of answering a request. The render first inlines what the page
+//! needs — project `styles/main.css` when present, the Tailwind CSS the RWE
+//! engine extracted, the compiled client program (none when the page config says `hydrate: "off"`) —
+//! and the writer then moves each into a file the whole site shares
+//! (`shared.rs`), so the page keeps only its markup and its own state.
 
 use std::path::Path;
 
@@ -511,11 +512,12 @@ export default function NotePage(input) {
         assert!(generated_html.contains("<b>snapshot</b>"));
         assert!(generated_html.contains("<i>panel unavailable</i>"));
         assert!(!generated_html.contains("RWE component error"));
-        assert!(generated_html.contains("data-rwe-tw"));
-        assert!(
-            generated_html
-                .contains("../../../_assets/libraries/zeb/react/0.1/runtime/zeb_react.mjs")
-        );
+        // The Tailwind block and the program are shared files the page links (`site::shared`).
+        assert!(!generated_html.contains("data-rwe-tw"));
+        assert!(generated_html.contains("<link rel=\"stylesheet\" href=\"../../../_assets/site/"));
+        let program = generated_html.split("<script type=\"module\" src=\"../../../").nth(1).and_then(|s| s.split('"').next()).expect("the page links its program");
+        let program = std::fs::read_to_string(layout.files_dir.join("static").join("site-a").join(program)).expect("program file");
+        assert!(program.contains("../libraries/zeb/react/0.1/runtime/zeb_react.mjs"), "imports rebased to the shared folder");
         assert!(generated_html.contains("../../../_assets/project/icons/favicon.ico"));
         assert!(generated_html.contains("../../../_assets/branding/logo.svg"));
         assert!(

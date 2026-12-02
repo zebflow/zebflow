@@ -179,8 +179,11 @@ impl ReactiveWebEngine for RweReactiveWebEngine {
         let (clean_html, extracted_css) = extract_generated_tailwind_style(&processed_html);
 
         let mut scripts = Vec::new();
+        // A page whose config says `hydrate: "off"` has no client program, so
+        // it loads no worker or module either.
+        let hydrates = !rendered.js.is_empty();
         // The page's workers first: stored before the page that names them.
-        for worker in &rwe_compiled.worker_scripts {
+        for worker in rwe_compiled.worker_scripts.iter().filter(|_| hydrates) {
             let path_key = stable_hash_hex(&worker.path);
             scripts.push(CompiledScript {
                 id: format!("rwe.worker.{}", &path_key[..path_key.len().min(16)]),
@@ -192,7 +195,7 @@ impl ReactiveWebEngine for RweReactiveWebEngine {
             });
         }
         // The browser module scripts its entries load, stored beside it the same way.
-        for module in &rwe_compiled.module_scripts {
+        for module in rwe_compiled.module_scripts.iter().filter(|_| hydrates) {
             scripts.push(CompiledScript {
                 id: format!("rwe.module.{}", &module.hash[..module.hash.len().min(16)]),
                 scope: CompiledScriptScope::Page,

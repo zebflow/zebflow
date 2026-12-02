@@ -20,6 +20,7 @@ mod docs_text;
 #[cfg(test)]
 mod layout_tests;
 pub mod page;
+pub mod shared;
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -261,6 +262,8 @@ pub fn definition() -> NodeDefinition {
             with the sitemap. A version once built is never rebuilt by a newer one: the template's switcher reads versions.json when the page loads. \
             Both write under `--folder` (default `site` for a page, `docs` for a docs site), sharing one manifest and one `_assets/`; \
             a page whose content changed is overwritten unless `--on-conflict` says skip or error, decided before anything is written. \
+            A page's styles and client program are written once into `<folder>/_assets/site/`, named by their content, and linked: \
+            pages of one template share one program file. A page whose config says `hydrate: \"off\"` (`export const page = { hydrate: \"off\" }`) gets no program and no embedded state. \
             The page renders from the payload, which it also embeds for hydration — so it publishes what the payload holds — \
             except the request: the trigger's `headers`, `cookies` and `auth` are never part of it; copy a value into a key of its own upstream to show it. \
             Adds `site` and keeps the payload. The files stay private until the owner serves the folder in Studio → Files."
