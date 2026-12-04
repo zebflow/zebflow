@@ -7,8 +7,12 @@
 //!   route, and `BASE64URL(SHA256(code_verifier))` must be its challenge.
 //! - `refresh_token`: spent and replaced (rotation); a spent one presented
 //!   again revokes its family. The family ends 30 days after sign-in. A
-//!   refresh token is issued only when the sign-in asked for
-//!   `offline_access` and the client registered the `refresh_token` grant.
+//!   refresh token is issued to every client that takes the
+//!   `refresh_token` grant (registered with it, or a client metadata
+//!   document), whether or not the sign-in asked for `offline_access`:
+//!   clients ask for the scopes the 401 names, which is `mcp`, and a
+//!   connection that needs a person to sign in again every hour is broken.
+//!   Access is still decided per call by the route's tools.
 //!
 //! Public clients only: there is no client secret, so a request that
 //! authenticates the client any other way is `invalid_client`. Every
@@ -132,9 +136,8 @@ pub(super) fn token(ctx: &Ctx<'_>, headers: &HeaderMap, body: &Bytes) -> Respons
     issue(ctx, &refresh)
 }
 
-/// The access token and, when the sign-in granted `offline_access` and the
-/// client registered the `refresh_token` grant, the family's next refresh
-/// token.
+/// The access token and, when the client takes the `refresh_token` grant,
+/// the family's next refresh token.
 fn issue(ctx: &Ctx<'_>, refresh: &Refresh) -> Response {
     let credential = ctx
         .state
@@ -156,7 +159,6 @@ fn issue(ctx: &Ctx<'_>, refresh: &Refresh) -> Response {
         }
     };
     let store = &ctx.state.platform.published_oauth;
-    let offline = refresh.scope.split_whitespace().any(|s| s == "offline_access");
     let client_takes_refresh = if rules::is_issued_client_id(&refresh.client_id) {
         store
             .client(ctx.owner, ctx.project, ctx.route, &refresh.client_id)
@@ -167,7 +169,7 @@ fn issue(ctx: &Ctx<'_>, refresh: &Refresh) -> Response {
     } else {
         true
     };
-    let allow_refresh = offline && client_takes_refresh;
+    let allow_refresh = client_takes_refresh;
     store.renew_client(ctx.owner, ctx.project, ctx.route, &refresh.client_id);
     if allow_refresh {
         let refresh_token = match store.issue_refresh(ctx.owner, ctx.project, ctx.route, refresh) {

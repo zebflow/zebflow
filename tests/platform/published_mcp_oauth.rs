@@ -359,19 +359,23 @@ async fn a_code_is_bound_single_use_and_proven_with_pkce() {
 }
 
 #[tokio::test]
-async fn refresh_tokens_need_offline_access_and_the_refresh_grant() {
+async fn refresh_tokens_go_to_every_client_that_takes_the_refresh_grant() {
     let root = temp_dir("oauth-offline");
     let app = app_at(&root).await;
     let cookie = login(&app).await;
     library_app(&app, &cookie).await;
     let client = register(&app, REDIRECT).await;
 
-    // `mcp` alone: an access token and no refresh token.
+    // `mcp` alone, the scope the 401 names: the client takes the refresh
+    // grant, so it stays connected past the hour.
     let code = sign_in_scoped(&app, &client, REDIRECT, json!(["reader"]), "mcp").await;
     let online = exchange(&app, &client, REDIRECT, &code, VERIFIER).await;
     assert_eq!(online.status, StatusCode::OK, "{}", online.body);
     assert_eq!(online.json()["scope"], "mcp");
-    assert!(online.json().get("refresh_token").is_none(), "no offline_access, no refresh token: {}", online.body);
+    let renewal = online.json()["refresh_token"].as_str().expect("a client with the refresh grant gets a refresh token without offline_access").to_string();
+    let renewed = token(&app, &[("grant_type", "refresh_token"), ("refresh_token", &renewal), ("client_id", &client)]).await;
+    assert_eq!(renewed.status, StatusCode::OK, "{}", renewed.body);
+    assert_eq!(renewed.json()["scope"], "mcp", "the scope survives the refresh");
 
     // A client that did not register the refresh grant gets none either.
     let registered = http(
@@ -392,7 +396,7 @@ async fn refresh_tokens_need_offline_access_and_the_refresh_grant() {
     // And it cannot spend someone else's: refused for the grant, before the token is touched.
     let code = sign_in(&app, &client, REDIRECT, json!(["reader"])).await;
     let tokens = exchange(&app, &client, REDIRECT, &code, VERIFIER).await;
-    let r1 = tokens.json()["refresh_token"].as_str().expect("offline_access earns a refresh token").to_string();
+    let r1 = tokens.json()["refresh_token"].as_str().expect("the refresh grant earns a refresh token").to_string();
     let refused = token(&app, &[("grant_type", "refresh_token"), ("refresh_token", &r1), ("client_id", &code_only)]).await;
     assert_eq!((refused.status, refused.json()["error"].clone()), (StatusCode::BAD_REQUEST, json!("unauthorized_client")), "{}", refused.body);
     let rotated = token(&app, &[("grant_type", "refresh_token"), ("refresh_token", &r1), ("client_id", &client)]).await;
