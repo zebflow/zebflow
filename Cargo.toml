@@ -84,7 +84,7 @@ dirs-next = "2"
 jsonwebtoken = "9"
 bcrypt = "0.15"
 rusqlite = { version = "0.32", features = ["bundled", "limits"] }
-sekejap = "0.20.0"
+sekejap = "0.20.1"
 argon2 = { version = "0.5", features = ["std"] }
 hmac = "0.12"
 subtle = "2"

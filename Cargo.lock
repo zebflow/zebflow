@@ -6686,9 +6686,9 @@ dependencies = [
 
 [[package]]
 name = "sekejap"
-version = "0.20.0"
+version = "0.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fbc3cf828c2f27e47ee7cfd2e9b2d1f9acaec46ad8a1f4fb33b3439816216aac"
+checksum = "6e88bad8539f4025638f8d5adf7f5734dd59a900a00b5a15fd89190ade356d13"
 dependencies = [
  "sekejap-core",
  "sekejap-dist",
@@ -6698,9 +6698,9 @@ dependencies = [
 
 [[package]]
 name = "sekejap-core"
-version = "0.20.0"
+version = "0.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9314ff8cef277106c21742041b38c7f48c417daf37045735144dcb8f4a221a6f"
+checksum = "504dcd6a8771e671ff7aeb80bf0c1ccb1064ea6538d72fa204baa12ce3676648"
 dependencies = [
  "crc32c",
  "geographiclib-rs",
@@ -6712,9 +6712,9 @@ dependencies = [
 
 [[package]]
 name = "sekejap-dist"
-version = "0.20.0"
+version = "0.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c0a4a36012d63edb0f4804f824f07f0c6d8ac3ffe740a2642823163e77956924"
+checksum = "5a60a8d962a8b3c7f69c4286664be16bfb36fe1da0e0f7f1441df839477549d8"
 dependencies = [
  "sekejap-core",
  "sekejap-kernel",
@@ -6724,9 +6724,9 @@ dependencies = [
 
 [[package]]
 name = "sekejap-kernel"
-version = "0.20.0"
+version = "0.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a7fe8908ae51ad987af6a388b4ecfa88fc85d0fc1a9a3fed17cb2f113cbd0eca"
+checksum = "8f5c76422aeee7c9575b786784e5f5a69a53be24e20d22a1827400c9862c8735"
 dependencies = [
  "crc32c",
  "libc",
@@ -6736,9 +6736,9 @@ dependencies = [
 
 [[package]]
 name = "sekejap-lang"
-version = "0.20.0"
+version = "0.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4186e028f4c7416cc1f50917b985e63835d23644cb91e0983b01ef39ce30e230"
+checksum = "420ce812500e9b4302613338651b6d994d1a843b8ca6aa89ec77e6e652ec4e24"
 dependencies = [
  "bcrypt",
  "hmac",
