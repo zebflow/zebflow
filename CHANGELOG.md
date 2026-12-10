@@ -9,6 +9,51 @@ From 0.12, a release that adds a capability raises the middle number
 (0.13.0); a release that only fixes raises the last (0.13.4)
 ([versioning](docs/contracts/versioning.md)).
 
+## 0.17.0 (2026-12-11)
+
+### New
+
+- Google Analytics 4 for any project, off until you set a tag. In Settings →
+  Addressing → Google Analytics, give the project a tag and, if you like, a
+  different tag (or none) for particular domains. Every page the project
+  serves, and every page `web.site.generate` writes (static sites and docs),
+  then carries it. The visitor's browser picks the tag from the address it is
+  on, so it works for any domain that serves the pages, even behind a proxy;
+  `localhost`, `*.localhost` and `.internal` addresses never send. A project
+  with no tag gets no extra script at all.
+- Behaviour without code: `data-track="song_play"` on an element sends that
+  event when it is clicked, with its `data-track-<name>` values;
+  `data-track-on="view"` sends it once when the element is first seen. Pages
+  can add parameters with `page.head.analytics`; docs pages are sent with
+  their book as `content_group`. See `help("web")`, Analytics.
+- Published MCP tools can carry a title, read-only and destructive marks
+  (`trigger.mcp --tool-title`, `--read-only`, `--destructive`) and the server
+  can give instructions to the client (`--instructions`). The access token
+  remembers the connecting app's name, so a tool can tell connections apart.
+  ChatGPT can sign in.
+- `export const page = { hydrate: "off" }` serves a page with no client
+  program and no embedded state, live and generated.
+- Installing a project bundle switches on the surfaces its pipelines need
+  (WebSocket for rooms, MCP for published MCP), and the review says so.
+
+### Changed
+
+- Pages written by `web.site.generate --path` share their styles and client
+  program as files under `_assets/site/`, so a site with many pages downloads
+  them once.
+- Connected apps stay connected past the hour: an app registered for refresh
+  gets a refresh token even when its sign-in did not ask for offline access.
+
+### Fixed
+
+- A room's last leaving session still sees the room's state when its
+  `$disconnect` runs.
+- Parallel writes to a Sekejap store no longer occasionally fail with
+  `PLATFORM_SEKEJAP_UPGRADE … WriterLocked`.
+- A Sekejap table left half dropped by an interrupted `DROP TABLE` explains
+  itself and finishes when the drop is run again (Sekejap 0.20.1); it no
+  longer breaks the whole table list.
+
 ## 0.16.0 (2026-11-25)
 
 ### New
