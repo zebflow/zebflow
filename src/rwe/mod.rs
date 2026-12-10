@@ -22,7 +22,7 @@ pub use interface::ReactiveWebEngine;
 pub use model::{
     CompiledScript, CompiledScriptScope, CompiledTemplate, ComponentOptions, LanguageOptions,
     ReactiveBinding, ReactiveMode, ReactiveWebDiagnostic, ReactiveWebError, ReactiveWebOptions,
-    RenderContext, RenderOutput, ResourceAllowList, RuntimeBundle, RuntimeMode, StyleEngineMode,
+    PageAnalytics, RenderContext, RenderOutput, ResourceAllowList, RuntimeBundle, RuntimeMode, StyleEngineMode,
     TemplateOptions, TemplateSource,
 };
 pub use protocol::{

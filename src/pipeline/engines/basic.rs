@@ -1177,6 +1177,24 @@ impl BasicPipelineEngine {
             .unwrap_or_default()
     }
 
+    /// What the project's `zebflow.yaml` adds to every page it renders: its
+    /// enabled libraries and its Google Analytics table, which the page's
+    /// browser picks from by its own hostname. Nothing without a platform.
+    pub(crate) fn page_settings(&self, owner: &str, project: &str) -> web::response::PageSettings {
+        let Some(cfg) = self.platform.as_ref().and_then(|p| p.zebflow_cfg.read_or_default(owner, project).ok()) else {
+            return Default::default();
+        };
+        let rwe = &cfg.configs.rwe;
+        web::response::PageSettings {
+            enabled_libraries: rwe.libraries.keys().cloned().collect(),
+            analytics: crate::rwe::PageAnalytics {
+                google: rwe.analytics.google.clone(),
+                hosts: rwe.analytics.hosts.clone(),
+                params: Default::default(),
+            },
+        }
+    }
+
     /// The libraries uploaded to this project, by import specifier.
     pub(crate) fn runtime_libraries(&self, owner: &str, project: &str) -> std::collections::BTreeMap<String, String> {
         self.platform
@@ -2572,14 +2590,7 @@ impl BasicPipelineEngine {
                             );
 
                             compiled_result.and_then(|compiled| {
-                            let enabled_libraries: Vec<String> = self.platform
-                                .as_ref()
-                                .and_then(|p| {
-                                    p.zebflow_cfg.get_rwe_libraries(&ctx.owner, &ctx.project).ok()
-                                })
-                                .map(|libs| libs.into_keys().collect())
-                                .unwrap_or_default();
-
+                            let settings = self.page_settings(&ctx.owner, &ctx.project);
                             let render_out = web::response::render_compiled_page(
                                 &compiled,
                                 input_for_exec.payload.clone(),
@@ -2587,7 +2598,7 @@ impl BasicPipelineEngine {
                                 self.rwe.as_ref(),
                                 self.language.as_ref(),
                                 &ctx.request_id,
-                                enabled_libraries,
+                                settings,
                             )?;
                             let mut envelope = head.envelope();
                             for key in ["html", "compiled_scripts", "hydration_payload"] {

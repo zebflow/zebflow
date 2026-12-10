@@ -38,6 +38,7 @@ export default function Page() {
         request_id: "zeb-react-contract".into(),
         metadata: json!({}),
         enabled_libraries: vec![],
+        analytics: Default::default(),
     };
     for _ in 0..2 {
         let rendered = engine
@@ -260,6 +261,7 @@ fn react_platform_pathname_uses_render_context_without_overwriting_payload() {
         request_id: "zeb-route-context".into(),
         metadata: json!({}),
         enabled_libraries: vec![],
+        analytics: Default::default(),
     };
     for (state, expected) in [
         (json!({}), "/context-route"),
@@ -389,6 +391,7 @@ export default function Page() {
         request_id: "zeb-react-raw-text".into(),
         metadata: json!({}),
         enabled_libraries: vec![],
+        analytics: Default::default(),
     };
     let html = engine.render(&compiled, json!({}), &language, &context).expect("render").html;
     assert!(html.contains(".docs li > ul { margin: 0 }"), "{html}");

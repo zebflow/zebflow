@@ -76,6 +76,7 @@ export default function Page(input) {
             request_id: "req-adapter-1".to_string(),
             metadata: json!({ "from": "fastapi" }),
             enabled_libraries: Vec::new(),
+            analytics: Default::default(),
         },
     };
     let render_req_json = serde_json::to_value(&render_req).expect("encode render request");

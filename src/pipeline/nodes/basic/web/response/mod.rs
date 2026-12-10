@@ -50,7 +50,7 @@ use crate::platform::services::PlatformService;
 
 pub use answer::{Head, body_envelope};
 pub use file::{FileBody, FileResponse, resolve_file_rel_path};
-pub use render::{CompiledPage, compile_page, render_compiled_page};
+pub use render::{CompiledPage, PageSettings, compile_page, render_compiled_page};
 pub use stored::{CODE_NOT_FOUND, STORED_KEY, content_disposition};
 
 pub const NODE_KIND: &str = "web.response.send";

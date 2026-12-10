@@ -40,6 +40,7 @@ export default function Match() {
         request_id: "zeb-rooms-page".into(),
         metadata: json!({}),
         enabled_libraries: vec![],
+        analytics: Default::default(),
     };
     let rendered = engine.render(&compiled, json!({}), &language, &context).expect("render");
     assert!(!rendered.html.contains("RWE component error"), "{}", rendered.html);

@@ -122,6 +122,8 @@ impl ProjectConfigurationSpec {
         }
         validate_browser_modules(&self.rwe.browser_modules)?;
         validate_library_overrides(&self.rwe.library_overrides)?;
+        crate::rwe::core::analytics::check_table(self.rwe.analytics.google.as_deref(), &self.rwe.analytics.hosts)
+            .map_err(|why| ContractError::invalid(format!("spec.rwe.analytics: {why}")))?;
         for (name, library) in &self.rwe.libraries {
             // `zeb/<name>`, or one word: a library uploaded to this project
             // (amendment 2026-11-19, `rwe-library-manifest` § Project libraries).
@@ -892,6 +894,27 @@ pub struct ProjectRweSpec {
     /// entry exporting every name the built-in one does.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub library_overrides: BTreeMap<String, ProjectRweLibraryOverrideSpec>,
+    /// Analytics tags written into every page the project renders.
+    #[serde(default, skip_serializing_if = "ProjectRweAnalyticsSpec::is_empty")]
+    pub analytics: ProjectRweAnalyticsSpec,
+}
+
+/// `spec.rwe.analytics`: `google` is the default GA4 measurement id
+/// (`G-EXAMPLE01`), `hosts` a public domain's own id or `""`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectRweAnalyticsSpec {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub google: Option<String>,
+    /// Domain → its own tag, `""` for none there (`discoverability.md` §1).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub hosts: BTreeMap<String, String>,
+}
+
+impl ProjectRweAnalyticsSpec {
+    fn is_empty(&self) -> bool {
+        self.google.is_none() && self.hosts.is_empty()
+    }
 }
 
 impl Default for ProjectRweSpec {
@@ -904,6 +927,7 @@ impl Default for ProjectRweSpec {
             deployment_asset_base: None,
             browser_modules: Vec::new(),
             library_overrides: BTreeMap::new(),
+            analytics: ProjectRweAnalyticsSpec::default(),
         }
     }
 }
@@ -1242,6 +1266,7 @@ impl From<ZebflowJson> for ProjectConfigurationSpec {
                     .into_iter()
                     .map(|(name, with)| (name, ProjectRweLibraryOverrideSpec { library: with.library, entry: with.entry }))
                     .collect(),
+                analytics: ProjectRweAnalyticsSpec { google: value.configs.rwe.analytics.google, hosts: value.configs.rwe.analytics.hosts },
             },
             pipelines: ProjectPipelinesSpec {
                 logging: ProjectPipelineLoggingSpec {
@@ -1356,6 +1381,7 @@ impl From<ProjectConfigurationSpec> for ZebflowJson {
                         .into_iter()
                         .map(|(name, with)| (name, crate::platform::model::ZebflowJsonLibraryOverride { library: with.library, entry: with.entry }))
                         .collect(),
+                    analytics: crate::platform::model::ZebflowJsonRweAnalytics { google: value.rwe.analytics.google, hosts: value.rwe.analytics.hosts },
                 },
                 pipelines: ZebflowJsonPipelines {
                     logging: ZebflowJsonLogging {
@@ -1591,6 +1617,54 @@ mod tests {
                 "{key} {library} {entry}"
             );
         }
+    }
+
+    /// `spec.rwe.analytics`: the default and the domain table read when
+    /// written, absent when not (and not written back), refused when an id is
+    /// not a GA4 measurement id or a key is not a domain.
+    #[test]
+    fn google_analytics_table_parses_roundtrips_and_is_checked() {
+        let doc = |rwe: &str| format!("apiVersion: zebflow.com/v1\nkind: ProjectConfiguration\nmetadata:\n  name: site-a\nspec:\n  rwe:{rwe}\n");
+        let table = "\n    analytics:\n      google: G-TEST12345\n      hosts:\n        '*.example.org': ''\n        lagu.example.com: G-TEST67890";
+        let with = decode_contract_yaml::<ProjectConfigurationContract>(doc(table).as_bytes()).unwrap();
+        assert_eq!(with.spec.rwe.analytics.google.as_deref(), Some("G-TEST12345"));
+        assert_eq!(with.spec.rwe.analytics.hosts.get("lagu.example.com").map(String::as_str), Some("G-TEST67890"));
+        assert_eq!(with.spec.rwe.analytics.hosts.get("*.example.org").map(String::as_str), Some(""));
+        let runtime: ZebflowJson = with.spec.clone().into();
+        assert_eq!(runtime.configs.rwe.analytics.hosts.len(), 2);
+        let restored: ProjectConfigurationSpec = runtime.into();
+        assert_eq!(restored, with.spec);
+        let bytes = encode_contract_yaml::<ProjectConfigurationContract>(ContractMetadata::named("site-a"), restored).unwrap();
+        let text = String::from_utf8_lossy(&bytes).to_string();
+        assert!(text.contains("analytics:\n      google: G-TEST12345\n      hosts:"), "{text}");
+        assert!(text.contains("lagu.example.com: G-TEST67890"), "{text}");
+
+        let without = decode_contract_yaml::<ProjectConfigurationContract>(doc(" {}").as_bytes()).unwrap();
+        assert_eq!(without.spec.rwe.analytics, ProjectRweAnalyticsSpec::default());
+        let runtime: ZebflowJson = without.spec.into();
+        assert!(runtime.configs.rwe.analytics.is_empty());
+        let bytes = encode_contract_yaml::<ProjectConfigurationContract>(ContractMetadata::named("site-a"), runtime.into()).unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains("analytics"), "absent stays absent");
+
+        let refuse = |google: Option<&str>, domain: &str, id: &str| {
+            let mut spec = ProjectConfigurationSpec::default();
+            spec.rwe.analytics.google = google.map(str::to_string);
+            if !domain.is_empty() {
+                spec.rwe.analytics.hosts.insert(domain.to_string(), id.to_string());
+            }
+            let refused = encode_contract_yaml::<ProjectConfigurationContract>(ContractMetadata::named("site-a"), spec);
+            assert!(refused.is_err(), "{google:?} {domain} {id}");
+            assert!(refused.unwrap_err().to_string().contains("spec.rwe.analytics"));
+        };
+        for bad in ["UA-12345-1", "G-test12345", "G-ABC", "", "G-TEST12345\"><script>"] {
+            refuse(Some(bad), "", "");
+        }
+        refuse(None, "lagu.example.com", "UA-1");
+        refuse(None, "Lagu.Example.com", "G-TEST67890");
+        refuse(None, "localhost", "G-TEST67890");
+        refuse(None, "https://example.org", "");
+        assert!(decode_contract_yaml::<ProjectConfigurationContract>(doc("\n    analytics:\n      google: UA-12345-1").as_bytes()).is_err());
+        assert!(decode_contract_yaml::<ProjectConfigurationContract>(doc("\n    analytics:\n      matomo: x").as_bytes()).is_err());
     }
 
     #[test]

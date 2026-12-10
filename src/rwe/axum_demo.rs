@@ -255,6 +255,7 @@ fn render_page(
                 request_id: format!("req-{page}"),
                 metadata: json!({ "demo": true }),
                 enabled_libraries: Vec::new(),
+                analytics: Default::default(),
             },
         )
         .map_err(|e| format!("render failed for '{page}': {e}"))?;

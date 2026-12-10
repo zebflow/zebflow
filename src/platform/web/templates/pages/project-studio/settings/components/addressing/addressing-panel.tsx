@@ -7,6 +7,7 @@ import AddressingRoutes from "@/pages/project-studio/settings/components/address
 import AddressingSwitches from "@/pages/project-studio/settings/components/addressing/addressing-switches";
 import AddressingOrigins from "@/pages/project-studio/settings/components/addressing/addressing-origins";
 import AddressingConfigs from "@/pages/project-studio/settings/components/addressing/addressing-configs";
+import AddressingAnalytics from "@/pages/project-studio/settings/components/addressing/addressing-analytics";
 
 /**
  * Settings → Addressing (`docs/contracts/addressing.md` §6; the reference
@@ -116,6 +117,7 @@ export default function AddressingPanel({ api, checkApi, initialData }) {
           onToggleSurface={toggleSurface}
           busy={busy}
         />
+        <AddressingAnalytics data={data} />
         <AddressingSwitches config={config} onChange={(next, msg) => save(next, msg)} busy={busy} />
         <AddressingOrigins config={config} onChange={(next, msg) => save(next, msg)} busy={busy} />
         <AddressingConfigs configs={data?.configs ?? []} />

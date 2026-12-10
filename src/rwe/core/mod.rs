@@ -1,3 +1,4 @@
+pub mod analytics;
 pub mod browser_modules;
 pub mod compiler;
 pub mod config;
@@ -90,6 +91,17 @@ pub fn render(
     enabled_libraries: &[String],
 ) -> Result<RenderOutput, EngineError> {
     render::render(compiled, vars, enabled_libraries)
+}
+
+/// [`render`] for a project page: `google_tag` is the project's GA4 table,
+/// embedded in the head for the browser to pick from.
+pub fn render_page(
+    compiled: &CompiledTemplate,
+    vars: &serde_json::Value,
+    enabled_libraries: &[String],
+    google_tag: Option<&analytics::PageTag>,
+) -> Result<RenderOutput, EngineError> {
+    render::render_with(compiled, vars, enabled_libraries, google_tag)
 }
 
 pub fn prewarm(compiled: &CompiledTemplate) -> Result<(), EngineError> {

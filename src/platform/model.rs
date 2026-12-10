@@ -3772,6 +3772,28 @@ pub struct ZebflowJsonRwe {
     /// checks the uploaded entry exports every name the built-in one does.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub library_overrides: std::collections::BTreeMap<String, ZebflowJsonLibraryOverride>,
+    /// Analytics tags written into every page the project renders.
+    #[serde(default, skip_serializing_if = "ZebflowJsonRweAnalytics::is_empty")]
+    pub analytics: ZebflowJsonRweAnalytics,
+}
+
+/// `rwe.analytics` in `zebflow.yaml`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ZebflowJsonRweAnalytics {
+    /// The default Google Analytics 4 measurement id, e.g. `G-EXAMPLE01`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub google: Option<String>,
+    /// A public domain's own tag (`lagu.example.com`, `*.example.org`), or
+    /// `""` for no tracking there. The browser picks by its hostname.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub hosts: std::collections::BTreeMap<String, String>,
+}
+
+impl ZebflowJsonRweAnalytics {
+    pub fn is_empty(&self) -> bool {
+        self.google.is_none() && self.hosts.is_empty()
+    }
 }
 
 /// One `rwe.library_overrides` value in `zebflow.yaml`.
@@ -3804,6 +3826,7 @@ impl Default for ZebflowJsonRwe {
             deployment_asset_base: None,
             browser_modules: Vec::new(),
             library_overrides: Default::default(),
+            analytics: ZebflowJsonRweAnalytics::default(),
         }
     }
 }
@@ -3834,6 +3857,9 @@ pub struct UpsertRweSettingsRequest {
     pub minify_html: bool,
     #[serde(default = "default_rwe_strict_mode")]
     pub strict_mode: bool,
+    /// Absent: left as it is. `google` empty or null: analytics off.
+    #[serde(default)]
+    pub analytics: Option<ZebflowJsonRweAnalytics>,
 }
 
 /// Logging settings loaded from `zebflow.yaml`.

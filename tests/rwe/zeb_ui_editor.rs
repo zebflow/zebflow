@@ -91,7 +91,7 @@ pub(super) fn render_with_input(page: &str, extra: &[(&str, &str)], input: serde
             &compiled,
             input,
             &language,
-            &RenderContext { route: "/doc".to_string(), request_id: "req-doc".to_string(), metadata: json!({}), enabled_libraries: Vec::new() },
+            &RenderContext { route: "/doc".to_string(), request_id: "req-doc".to_string(), metadata: json!({}), enabled_libraries: Vec::new(), analytics: Default::default() },
         )
         .expect("page renders");
     assert!(!rendered.html.contains("RWE component error"), "a component threw:\n{}", rendered.html);

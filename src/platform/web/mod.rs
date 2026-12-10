@@ -2149,6 +2149,7 @@ fn render_page(
                 request_id: format!("zebflow-{page}"),
                 metadata: json!({"zebflow": true}),
                 enabled_libraries: Vec::new(),
+                analytics: Default::default(),
             },
         )
         .map_err(|e| PlatformError::new("PLATFORM_RWE_RENDER", e.to_string()))?;
@@ -18303,6 +18304,14 @@ fn addressing_section_json(
         "upload_mb": upload_mb,
         "surfaces": surfaces,
         "configs": configs,
+        // The Google Analytics table lives in `zebflow.yaml`
+        // (`rwe.analytics`); shown here so every address setting is in one
+        // place, saved through the RWE settings.
+        "analytics": {
+            "project_tag": cfg.configs.rwe.analytics.google,
+            "hosts": cfg.configs.rwe.analytics.hosts,
+            "api": format!("/api/projects/{owner}/{project}/settings/rwe"),
+        },
     }))
 }
 
@@ -18716,13 +18725,17 @@ async fn api_upsert_settings_section(
         "rwe" => {
             #[derive(serde::Deserialize)]
             #[serde(deny_unknown_fields)]
+            // Every field left out is left as it is, so a panel that shows
+            // only some of them (the Google tag on Settings → Addressing)
+            // never resets the others.
             struct RwePayload {
                 #[serde(default)]
-                allow_list: Vec<String>,
+                allow_list: Option<Vec<String>>,
                 #[serde(default)]
-                minify_html: bool,
-                #[serde(default = "crate::platform::model::default_rwe_strict_mode")]
-                strict_mode: bool,
+                minify_html: Option<bool>,
+                #[serde(default)]
+                strict_mode: Option<bool>,
+                /// Present and null or empty clears it; left out keeps it.
                 #[serde(default)]
                 deployment_asset_base: Option<String>,
                 /// Left out, the folders stay as they are: a panel that does
@@ -18734,8 +18747,12 @@ async fn api_upsert_settings_section(
                 /// only through `…/rwe/libraries/override`, which checks it.
                 #[serde(default, rename = "library_overrides")]
                 _library_overrides: Option<serde_json::Value>,
+                /// Left out, analytics stay as they are. `google` empty or
+                /// null turns Google's tag off.
+                #[serde(default)]
+                analytics: Option<crate::platform::model::ZebflowJsonRweAnalytics>,
             }
-            let payload: RwePayload = match serde_json::from_value(req.data.clone()) {
+            let mut payload: RwePayload = match serde_json::from_value(req.data.clone()) {
                 Ok(p) => p,
                 Err(e) => {
                     return (
@@ -18745,17 +18762,47 @@ async fn api_upsert_settings_section(
                         .into_response();
                 }
             };
+            if let Some(analytics) = payload.analytics.as_mut() {
+                analytics.google = analytics
+                    .google
+                    .take()
+                    .map(|id| id.trim().to_string())
+                    .filter(|id| !id.is_empty());
+                analytics.hosts = std::mem::take(&mut analytics.hosts)
+                    .into_iter()
+                    .map(|(domain, id)| (domain.trim().to_ascii_lowercase(), id.trim().to_string()))
+                    .filter(|(domain, _)| !domain.is_empty())
+                    .collect();
+                if let Err(why) = crate::rwe::core::analytics::check_table(analytics.google.as_deref(), &analytics.hosts) {
+                    return (
+                        StatusCode::BAD_REQUEST,
+                        Json(json!({"ok": false, "error": format!("analytics: {why}")})),
+                    )
+                        .into_response();
+                }
+            }
+            let sets_asset_base = req.data.get("deployment_asset_base").is_some();
             let updated = state.platform.zebflow_cfg.update(&owner, &project, |cfg| {
-                cfg.configs.rwe.allow_list = payload.allow_list;
-                cfg.configs.rwe.minify_html = payload.minify_html;
-                cfg.configs.rwe.strict_mode = payload.strict_mode;
-                cfg.configs.rwe.deployment_asset_base =
-                    payload.deployment_asset_base.and_then(|value| {
+                if let Some(allow_list) = payload.allow_list {
+                    cfg.configs.rwe.allow_list = allow_list;
+                }
+                if let Some(minify_html) = payload.minify_html {
+                    cfg.configs.rwe.minify_html = minify_html;
+                }
+                if let Some(strict_mode) = payload.strict_mode {
+                    cfg.configs.rwe.strict_mode = strict_mode;
+                }
+                if sets_asset_base {
+                    cfg.configs.rwe.deployment_asset_base = payload.deployment_asset_base.and_then(|value| {
                         let value = value.trim();
                         (!value.is_empty()).then(|| value.to_string())
                     });
+                }
                 if let Some(folders) = payload.browser_modules {
                     cfg.configs.rwe.browser_modules = folders;
+                }
+                if let Some(analytics) = payload.analytics {
+                    cfg.configs.rwe.analytics = analytics;
                 }
             });
             match updated {
@@ -30194,6 +30241,7 @@ async fn preview_page(
         request_id: "preview".to_string(),
         metadata: json!({}),
         enabled_libraries: Vec::new(),
+        analytics: Default::default(),
     };
 
     let out = match state.frontend.rwe.render(&compiled, json!({}), state.frontend.language.as_ref(), &ctx) {

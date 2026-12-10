@@ -132,6 +132,15 @@ fn inject_trigger_fields(mut state: Value, metadata: &Value) -> Value {
     state
 }
 
+/// What the project's `zebflow.yaml` adds to every page it renders.
+#[derive(Debug, Clone, Default)]
+pub struct PageSettings {
+    /// The `rwe.libraries` keys.
+    pub enabled_libraries: Vec<String>,
+    /// `rwe.analytics`: the tags written into the page head.
+    pub analytics: crate::rwe::PageAnalytics,
+}
+
 /// Render a previously compiled page artifact.
 pub fn render_compiled_page(
     compiled: &CompiledPage,
@@ -140,7 +149,7 @@ pub fn render_compiled_page(
     rwe: &dyn ReactiveWebEngine,
     language: &dyn LanguageEngine,
     request_id: &str,
-    enabled_libraries: Vec<String>,
+    settings: PageSettings,
 ) -> Result<NodeExecutionOutput, PipelineError> {
     let route = metadata
         .get("route")
@@ -164,7 +173,8 @@ pub fn render_compiled_page(
                 route,
                 request_id: request_id.to_string(),
                 metadata,
-                enabled_libraries,
+                enabled_libraries: settings.enabled_libraries,
+                analytics: settings.analytics,
             },
         )
         .map_err(|e| {

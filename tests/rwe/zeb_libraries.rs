@@ -28,6 +28,7 @@ fn render(markup: &str) -> Result<RenderOutput, String> {
         request_id: "zeb-libraries".into(),
         metadata: json!({}),
         enabled_libraries: vec![],
+        analytics: Default::default(),
     };
     engine
         .render(&compiled, json!({}), &language, &context)

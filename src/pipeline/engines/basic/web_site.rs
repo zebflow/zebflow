@@ -144,6 +144,7 @@ impl BasicPipelineEngine {
         state: Value,
         metadata: Value,
         ctx: &PipelineContext,
+        settings: &web::response::PageSettings,
     ) -> Result<RenderedPage, PipelineError> {
         // A generated page is not an answer to a request: the run's trigger
         // (its headers, auth, pathname) is never injected into its state.
@@ -151,12 +152,6 @@ impl BasicPipelineEngine {
         if let Some(map) = metadata.as_object_mut() {
             map.remove("trigger");
         }
-        let enabled_libraries: Vec<String> = self
-            .platform
-            .as_ref()
-            .and_then(|p| p.zebflow_cfg.get_rwe_libraries(&ctx.owner, &ctx.project).ok())
-            .map(|libs| libs.into_keys().collect())
-            .unwrap_or_default();
         let render_out = web::response::render_compiled_page(
             compiled,
             state,
@@ -164,7 +159,7 @@ impl BasicPipelineEngine {
             self.rwe.as_ref(),
             self.language.as_ref(),
             &ctx.request_id,
-            enabled_libraries,
+            settings.clone(),
         )
         .map_err(|err| PipelineError::new(CODE_RENDER, err.message))?;
         let html = render_out
@@ -216,7 +211,8 @@ impl BasicPipelineEngine {
         if let Some(map) = metadata.as_object_mut() {
             map.insert("route".to_string(), Value::String(route.clone()));
         }
-        let rendered = self.render_site_page(node_id, &compiled, site::page::page_input(payload), metadata, ctx)?;
+        let settings = self.page_settings(&ctx.owner, &ctx.project);
+        let rendered = self.render_site_page(node_id, &compiled, site::page::page_input(payload), metadata, ctx, &settings)?;
 
         let asset_group = static_site::asset_group_id(&template_source.id, &template_source.markup);
         let project_asset_root = self.repo_layout.as_ref().map(|layout| layout.repo_static_dir());
@@ -446,13 +442,18 @@ impl BasicPipelineEngine {
         // it was.
         let mut files = Vec::new();
         let mut rendered_pages = Vec::new();
+        let mut settings = self.page_settings(&ctx.owner, &ctx.project);
+        // A docs page's content group is its book, unless the template says.
+        if let Some(book) = config.from.as_deref().and_then(|from| from.split('/').rfind(|segment| !segment.is_empty())) {
+            settings.analytics.params.insert("content_group".to_string(), Value::String(book.to_string()));
+        }
         for (page_index, page) in docs.pages.iter().enumerate() {
             let mut page_metadata = metadata.clone();
             if let Some(map) = page_metadata.as_object_mut() {
                 map.insert("route".to_string(), Value::String(site::docs::default_route(page)));
             }
             let state = site::docs::page_payload(&docs, page_index, source.clone())?;
-            let rendered = self.render_site_page(node_id, &compiled, state, page_metadata, ctx)?;
+            let rendered = self.render_site_page(node_id, &compiled, state, page_metadata, ctx, &settings)?;
             let relinked = static_site::relink_static_html(
                 &page.output_rel_path,
                 &rendered.html,

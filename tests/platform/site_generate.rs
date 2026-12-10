@@ -789,3 +789,125 @@ async fn a_docs_folder_mounted_at_a_path_keeps_the_hosts_pages() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 }
+
+const TRACKED_TEMPLATE: &str = r#"export const page = { head: { title: "Tracked", analytics: { content_group: "albums", level: 2 } } };
+
+export default function Tracked(input) {
+  const song = "abc";
+  return (
+    <main>
+      <button data-track="song_play" data-track-song={song} data-track-song_id="s-1">Play</button>
+      <section data-track="chapter_view" data-track-on="view" data-track-chapter="one">Chapter one</section>
+    </main>
+  );
+}
+"#;
+
+const ANALYTICS: &str = "<script data-zf-analytics>(function(){var t=";
+
+/// The table and parameters a page's analytics script carries, after
+/// checking it is there once, right after the metas; `None` without one.
+fn analytics_in(html: &str) -> Option<(String, String)> {
+    if !html.contains("data-zf-analytics") {
+        assert!(!html.contains("gtag"), "{html}");
+        return None;
+    }
+    assert_eq!(html.matches(ANALYTICS).count(), 1, "{html}");
+    assert!(html.contains(&format!("initial-scale=1\">{ANALYTICS}")), "right after the metas: {html}");
+    assert!(!html.contains("gtag/js?id=G-"), "the browser chooses the id: {html}");
+    let rest = &html[html.find(ANALYTICS).unwrap() + ANALYTICS.len()..];
+    let (table, rest) = rest.split_once(",p=").expect("params");
+    let (params, _) = rest.split_once(",id=").expect("chooser");
+    Some((table.to_string(), params.to_string()))
+}
+
+async fn save_analytics(app: &axum::Router, cookie: &str, analytics: Value) -> (StatusCode, Value) {
+    let body = json!({ "commit_message": "settings(rwe): analytics", "data": { "analytics": analytics } });
+    send(app, cookie, "PUT", &api("/settings/rwe"), body).await
+}
+
+/// The project's table reaches every page it renders, the same on every
+/// address (the browser chooses): a live page on any host, a `--path` page
+/// and a `--from` docs site, with page parameters, a docs site's
+/// `content_group` and the `data-track` attributes; never a Studio page; and
+/// nothing at all once the table is emptied.
+#[tokio::test]
+async fn the_google_tag_reaches_every_project_page_and_no_studio_page() {
+    let root = temp_dir("site-generate-analytics");
+    let app = app_at(&root).await;
+    let cookie = login(&app).await;
+    for bad in [
+        json!({ "google": "UA-12345-1" }),
+        json!({ "hosts": { "lagu.example.com": "G-bad" } }),
+        json!({ "hosts": { "https://lagu.example.com/": "G-TEST67890" } }),
+        json!({ "hosts": { "localhost": "" } }),
+    ] {
+        let (status, body) = save_analytics(&app, &cookie, bad.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}: {body}");
+    }
+    let table = json!({ "google": "G-TEST12345", "hosts": { " LAGU.example.com ": "G-TEST67890", "*.example.org": "" } });
+    let (status, body) = save_analytics(&app, &cookie, table).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, read) = send(&app, &cookie, "GET", &api("/settings/rwe"), json!({})).await;
+    assert_eq!(read["data"]["analytics"], json!({ "google": "G-TEST12345", "hosts": { "*.example.org": "", "lagu.example.com": "G-TEST67890" } }), "{read}");
+    let want = r#"{"d":"G-TEST12345","h":{"*.example.org":"","lagu.example.com":"G-TEST67890"}}"#;
+
+    put_repo_file(&app, &cookie, "pages/tracked.tsx", TRACKED_TEMPLATE).await;
+    publish(&app, &cookie, "ga-live", "| trigger.webhook --route /ga-live --method GET | web.response.send --template pages/tracked.tsx").await;
+    for (host, uri) in [(SITE_HOST, "/ga-live".to_string()), ("localhost", format!("/wh/{OWNER}/{PROJECT}/ga-live"))] {
+        let (status, _, live) = visit(&app, host, &uri).await;
+        assert_eq!(status, StatusCode::OK, "{live}");
+        let (table, params) = analytics_in(&live).expect("live page");
+        assert_eq!(table, want, "{host}");
+        assert_eq!(params, r#"{"content_group":"albums","level":2}"#, "{host}");
+        for attr in ["data-track=\"song_play\"", "data-track-song=\"abc\"", "data-track-song_id=\"s-1\"", "data-track-on=\"view\"", "data-track-chapter=\"one\""] {
+            assert!(live.contains(attr), "{attr}: {live}");
+        }
+    }
+
+    // web.site.generate --path, served or not: the same table.
+    publish(&app, &cookie, "ga-page", "| trigger.manual | web.site.generate --template pages/tracked.tsx --path index.html").await;
+    generate(&app, &cookie, "ga-page", json!({})).await;
+    let (_, html) = store_object(&app, &cookie, "site/index.html").await;
+    let (table, params) = analytics_in(&html).expect("generated page");
+    assert_eq!((table.as_str(), params.as_str()), (want, r#"{"content_group":"albums","level":2}"#), "{html}");
+    assert!(html.contains("data-track-on=\"view\"") && html.contains("data-track-song=\"abc\""), "{html}");
+
+    // web.site.generate --from: the same table; the book's folder is the content group.
+    handbook(&app, &cookie).await;
+    let docs = generate(&app, &cookie, "docs-build", json!({})).await;
+    assert_eq!(docs["status"], json!("ok"), "{docs}");
+    let (status, html) = store_object(&app, &cookie, "handbook-site/index.html").await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert_eq!(analytics_in(&html), Some((want.to_string(), r#"{"content_group":"handbook"}"#.to_string())), "docs page");
+    // A template that sets its own content group wins.
+    let (_, template) = repo_file_status(&app, &cookie, site::DEFAULT_DOCS_TEMPLATE).await;
+    let template = parse(&template)["file"]["content"].as_str().expect("the template text").to_string();
+    let marker = "description: page.description || \"\",";
+    assert!(template.contains(marker), "the scaffold's head: {template}");
+    let own = template.replacen(marker, &format!("{marker} analytics: {{ content_group: \"manual\" }},"), 1);
+    put_repo_file(&app, &cookie, site::DEFAULT_DOCS_TEMPLATE, &own).await;
+    generate(&app, &cookie, "docs-build", json!({})).await;
+    let (_, html) = store_object(&app, &cookie, "handbook-site/setup/install/index.html").await;
+    assert_eq!(analytics_in(&html).map(|(_, params)| params).as_deref(), Some(r#"{"content_group":"manual"}"#), "{html}");
+
+    // A Studio page is Zebflow's own, never the project's.
+    let request = Request::builder()
+        .uri(format!("/projects/{OWNER}/{PROJECT}/settings/addressing"))
+        .header(header::COOKIE, &cookie)
+        .body(Body::empty())
+        .expect("request");
+    let (status, _, studio) = text_of(app.clone().oneshot(request).await.expect("response")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!studio.contains("data-zf-analytics") && !studio.contains("googletagmanager"), "Studio carries no analytics");
+
+    // Only "off" entries name no tag: no script at all, live or built.
+    let (status, body) = save_analytics(&app, &cookie, json!({ "google": null, "hosts": { "example.org": "" } })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, _, off) = visit(&app, SITE_HOST, "/ga-live").await;
+    assert!(off.contains("data-track=\"song_play\""), "{off}");
+    assert_eq!(analytics_in(&off), None);
+    generate(&app, &cookie, "ga-page", json!({})).await;
+    let (_, html) = store_object(&app, &cookie, "site/index.html").await;
+    assert_eq!(analytics_in(&html), None, "{html}");
+}

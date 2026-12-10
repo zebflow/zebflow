@@ -181,6 +181,90 @@ Navigation between pages of the project is client-side through `<Link>` and
 
 ---
 
+## Analytics (Google Analytics 4)
+
+Set it in Studio → Settings → Addressing → Google Analytics, saved to
+`zebflow.yaml`:
+
+```yaml
+rwe:
+  analytics:
+    google: G-TEST12345              # the project tag
+    hosts:
+      lagu.example.com: G-TEST67890  # this domain's own tag
+      "*.example.org": ""            # no tracking on its subdomains
+```
+
+Every page the project renders, live or written by `web.site.generate`,
+carries this table in one inline script. The visitor's browser picks the tag
+from the address it is on: the domain's own entry, then a `*.` entry, then the
+project tag; `""` means none. Test addresses never send: `localhost`,
+`*.localhost`, `127.0.0.1`, `[::1]` and `.internal` names. Any public domain
+works, even one that only serves a copied generated site. It does not matter
+what Host the office sees behind a proxy. Generated sites carry the table they
+were built with, so rebuild them after a change. An id that is not `G-` and 4
+to 20 capital letters or digits, or a key that is not a lower-case domain, is
+refused when saved. Studio's own pages never carry analytics.
+
+Page views after a client-side navigation are counted by GA4's enhanced
+measurement (page changes based on browser history events), because the
+router moves with `history.pushState`.
+
+Parameters for the page view go in `head.analytics`, for example a content
+group. Names are `[a-z][a-z0-9_]`, at most 40 characters; values are a string,
+number or boolean; strings are cut to 100 characters; at most 25 keys.
+
+```tsx
+export const page = { head: { title: "Albums", analytics: { content_group: "albums" } } };
+```
+
+A docs site (`web.site.generate --from`) sets `content_group` to the book's
+folder name (`--from guides/physics` → `physics`) unless its template sets one.
+
+Track a behaviour with two attributes, nothing else:
+
+```tsx
+<button data-track="song_play" data-track-song={song.id}>Play</button>
+<section data-track="chapter_view" data-track-on="view" data-track-chapter="one">…</section>
+```
+
+A click on the button, or inside it, sends `gtag('event', 'song_play', { song: "…" })`.
+With `data-track-on="view"` the event is sent once, when half of the element is
+on screen, instead of on a click; elements added later (after a client-side
+navigation) are watched too. Event and parameter names are `[a-z][a-z0-9_]`,
+at most 40 characters (`data-track-song_id`, never `data-track-song-id`);
+others are skipped. Values are cut to 100 characters. Both work on pages with
+`hydrate: "off"` and on generated sites.
+
+Enhanced measurement already records scrolls, outbound clicks, file
+downloads, site search and form interactions; do not add `data-track` for those.
+
+Events that happen on the server (a payment confirmed, a form handled) go to
+GA4's Measurement Protocol from a pipeline. Keep the API secret in a
+`secure_request` credential, here `ga4-measurement`:
+
+```json
+{
+  "request": {
+    "method": "POST",
+    "url": "https://www.google-analytics.com/mp/collect?measurement_id=G-TEST12345&api_secret=<API_SECRET>",
+    "headers": { "Content-Type": "application/json" },
+    "body": "{\"client_id\":\"<CLIENT_ID>\",\"events\":[{\"name\":\"sign_up\"}]}"
+  },
+  "variables": [{ "name": "CLIENT_ID", "required": true }],
+  "secrets": { "API_SECRET": "…" }
+}
+```
+
+```
+| trigger.webhook --route /api/signup --method POST | http.response.fetch --credential ga4-measurement --argument "CLIENT_ID={{ input.webhook.body.client_id }}"
+```
+
+`client_id` is the visitor's GA client id (the `_ga` cookie, or
+`gtag('get', 'G-TEST12345', 'client_id', …)` sent up by the page).
+
+---
+
 ## Verify a page
 
 A component that throws during server render is replaced by

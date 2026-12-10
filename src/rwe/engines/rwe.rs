@@ -162,7 +162,13 @@ impl ReactiveWebEngine for RweReactiveWebEngine {
                 .entry("route")
                 .or_insert_with(|| Value::String(ctx.route.clone()));
         }
-        let rendered = crate::rwe::core::render(&rwe_compiled, &state, &ctx.enabled_libraries)
+        let tag = crate::rwe::core::analytics::PageTag {
+            google: ctx.analytics.google.clone(),
+            hosts: ctx.analytics.hosts.clone(),
+            defaults: ctx.analytics.params.clone(),
+        };
+        let tag = Some(&tag).filter(|tag| tag.table().is_some());
+        let rendered = crate::rwe::core::render_page(&rwe_compiled, &state, &ctx.enabled_libraries, tag)
             .map_err(|err| {
                 ReactiveWebError::new("RWE_RENDER", format!("rwe render failed: {}", err.message))
             })?;

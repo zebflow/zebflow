@@ -315,6 +315,26 @@ pub struct RenderContext {
     /// Empty = no restriction — all zeb/* imports inject (backward compat).
     #[serde(default)]
     pub enabled_libraries: Vec<String>,
+    /// The project's analytics tags (`rwe.analytics` in zebflow.yaml).
+    /// Empty for every page that is not a project's own.
+    #[serde(default)]
+    pub analytics: PageAnalytics,
+}
+
+/// Analytics a project page carries in its head.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct PageAnalytics {
+    /// The default Google Analytics 4 measurement id (`G-…`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub google: Option<String>,
+    /// A public domain's own tag, `""` for none there; the browser picks by
+    /// `location.hostname`.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub hosts: std::collections::BTreeMap<String, String>,
+    /// `gtag('config')` parameters every page gets unless it sets them in
+    /// `head.analytics` (a docs site's `content_group`).
+    #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
+    pub params: serde_json::Map<String, Value>,
 }
 
 /// Render result returned by RWE engines.

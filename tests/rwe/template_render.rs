@@ -15,6 +15,7 @@ fn render_context(route: &str) -> RenderContext {
         request_id: format!("req-{}", route.trim_matches('/').replace('/', "-")),
         metadata: json!({}),
         enabled_libraries: Vec::new(),
+        analytics: Default::default(),
     }
 }
 
@@ -124,6 +125,44 @@ export default function Page(input) {
 
     assert!(rendered.html.contains("Demo Song"));
     assert!(rendered.html.contains("Demo Artist"));
+}
+
+/// `data-track` and `data-track-*` reach the server HTML as written (the
+/// shell's listener reads them), with or without hydration; the GA4 tag is
+/// written once when the render context carries a measurement id.
+#[test]
+fn data_track_attributes_survive_the_render_and_the_tag_is_written_once() {
+    let engine = RweReactiveWebEngine;
+    let language = NoopLanguageEngine;
+    for config in ["{}", "{ hydrate: \"off\" }"] {
+        let template = TemplateSource {
+            id: "page.tracked".to_string(),
+            source_path: None,
+            markup: format!(
+                "export const page = {config};\n\
+                 export default function Tracked(input) {{\n\
+                   return <main><button data-track=\"song_play\" data-track-song={{input.song}} data-track-song_id=\"s-1\">Play</button></main>;\n\
+                 }}\n"
+            ),
+        };
+        let compiled = engine
+            .compile_template(&template, &language, &ReactiveWebOptions::default())
+            .expect("compile tracked page");
+        let mut ctx = render_context("/tracked");
+        ctx.analytics.google = Some("G-TEST12345".to_string());
+        let rendered = engine
+            .render(&compiled, json!({ "song": "abc" }), &language, &ctx)
+            .expect("render tracked page");
+        for attr in ["data-track=\"song_play\"", "data-track-song=\"abc\"", "data-track-song_id=\"s-1\""] {
+            assert!(rendered.html.contains(attr), "{config} {attr}: {}", rendered.html);
+        }
+        assert_eq!(rendered.html.matches(r#"<script data-zf-analytics>(function(){var t={"d":"G-TEST12345","h":{}}"#).count(), 1, "{config}");
+
+        let plain = engine
+            .render(&compiled, json!({ "song": "abc" }), &language, &render_context("/tracked"))
+            .expect("render without analytics");
+        assert!(!plain.html.contains("gtag") && !plain.html.contains("data-zf-analytics"), "{config}: no id, no script");
+    }
 }
 
 #[test]

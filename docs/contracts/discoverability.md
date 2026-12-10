@@ -24,11 +24,41 @@ robots is authored by hand (`addressing.md` §0).
 | `jsonld` | `<script type="application/ld+json">` | an object or an array of objects; serialised and escaped by the renderer; never a string |
 | `alternates { en, id, x-default, … }` | `<link rel="alternate" hreflang>` | one per language; `html.lang` follows the served variant |
 | `extra` | raw HTML | stays, as the escape hatch |
+| *(project)* `spec.rwe.analytics` | one inline script right after the charset and viewport metas, carrying the whole table | a project setting, not a page field (§1a); live and `web.site.generate` pages, never a Studio page; `head.analytics` adds `gtag('config')` parameters (names `[a-z][a-z0-9_]{0,39}`, string, number or boolean, strings ≤ 100, ≤ 25 keys; a docs site defaults `content_group` to its book folder) |
 
 **Absolute URLs**: `canonical`, `og.url`, `og.image`, `twitter.image` and
 `alternates` that start with `/` are prefixed with the request origin
 (scheme + host, honouring `x-forwarded-*`), which the web layer passes into
 `render()`. The project never stores a host.
+
+### 1a. Google Analytics
+
+```yaml
+rwe:
+  analytics:
+    google: G-TEST12345              # default; optional
+    hosts:                           # optional; any public domain
+      lagu.example.com: G-TEST67890  # its own tag
+      "*.example.org": ""            # its subdomains: no tracking
+```
+
+Ids are `G-` and 4–20 of `[A-Z0-9]`; domains are lower-case DNS names, or
+`*.` and one for its subdomains; anything else is refused on save. The
+**browser** chooses, from `location.hostname`: nothing on `localhost`,
+`*.localhost`, `127.0.0.1`, `[::1]` or a `.internal` name; else the exact
+domain's entry, then the nearest `*.` entry, then the default; `""` is none.
+No tag chosen: nothing is loaded and no listener installed. A tag chosen: the
+script adds `gtag.js?id=<tag>`, calls `gtag('config', tag, params)`, and
+installs the `data-track` listeners: a click on an element with
+`data-track="name"` sends `gtag('event', name, params)` from its
+`data-track-<param>` attributes; with `data-track-on="view"` it is sent once at
+half visibility instead (names `[a-z][a-z0-9_]{0,39}`, others skipped; values
+cut to 100 characters). The Host the office sees plays no part, so a generated
+site works under any domain; it carries the table it was built with.
+
+GA4's enhanced measurement already records client-side page changes (the
+router's `history.pushState`), scrolls, outbound clicks, file downloads, site
+search and form interactions; `data-track` is for any other behaviour.
 
 ## 2. What a page can be served as
 

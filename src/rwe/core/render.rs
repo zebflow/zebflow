@@ -146,6 +146,17 @@ pub fn render(
     vars: &Value,
     enabled_libraries: &[String],
 ) -> Result<RenderOutput, EngineError> {
+    render_with(compiled, vars, enabled_libraries, None)
+}
+
+/// [`render`], with the project's GA4 tag for the head
+/// (`super::analytics`). `None` for every page that is not a project's.
+pub fn render_with(
+    compiled: &CompiledTemplate,
+    vars: &Value,
+    enabled_libraries: &[String],
+    google_tag: Option<&super::analytics::PageTag>,
+) -> Result<RenderOutput, EngineError> {
     let started = Instant::now();
     // Only `zeb/*` entries make the list strict. A project's own uploaded
     // library is listed beside them (`site-a-lib`) and loads by its own
@@ -243,7 +254,7 @@ pub fn render(
         format!("<div id=\"{ROOT_ID}\">{}</div>", ssr.html)
     };
 
-    let site = SiteContext::from_state(vars);
+    let site = SiteContext::from_state(vars).with_page_tag(google_tag);
     let mut html = build_document_shell(&ssr.page_config, &body_content, &site);
     for (idx, css) in compiled.inline_styles.iter().enumerate() {
         if css.trim().is_empty() {
@@ -944,6 +955,10 @@ fn build_document_shell(page_config: &Option<Value>, body_content: &str, site: &
     let mut head = String::new();
     head.push_str("<meta charset=\"utf-8\">");
     head.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">");
+    if let Some(tag) = &site.google_tag {
+        let params = super::analytics::config_params(&tag.defaults, hd.and_then(|h| h.get("analytics")));
+        head.push_str(&super::analytics::google_tag_head(tag, &params));
+    }
 
     // title (+ the site's suffix, set once in the shell's page config)
     let title = hd.and_then(|h| h.get("title")).and_then(Value::as_str).unwrap_or("");
@@ -1324,6 +1339,9 @@ pub struct SiteContext {
     pub origin: Option<String>,
     /// The browser path being rendered, for `og:url` when no canonical is set.
     pub route: Option<String>,
+    /// The project's GA4 table (`rwe.analytics`); kept only when it names a
+    /// tag, and only a project page is given one.
+    pub google_tag: Option<super::analytics::PageTag>,
 }
 
 impl SiteContext {
@@ -1345,7 +1363,19 @@ impl SiteContext {
             .and_then(Value::as_str)
             .filter(|r| r.starts_with('/'))
             .map(str::to_string);
-        Self { origin, route }
+        Self { origin, route, google_tag: None }
+    }
+
+    /// This context with only a default GA4 tag, when it is one.
+    pub fn with_google_tag(self, id: Option<&str>) -> Self {
+        let tag = id.map(|id| super::analytics::PageTag { google: Some(id.trim().to_string()), ..Default::default() });
+        self.with_page_tag(tag.as_ref())
+    }
+
+    /// This context with a page's GA4 table, when it names a tag.
+    pub fn with_page_tag(mut self, tag: Option<&super::analytics::PageTag>) -> Self {
+        self.google_tag = tag.filter(|tag| tag.table().is_some()).cloned();
+        self
     }
 
     /// A root-relative URL made absolute; anything else unchanged.
@@ -1404,6 +1434,27 @@ mod tests {
         let bare = insert_engine_styles("<html><head></head></html>", ".a{}");
         assert!(bare.contains("<style data-rwe-tw>.a{}</style></head>"));
         assert_eq!(insert_engine_styles("<p>", "  "), "<p>");
+    }
+
+    /// `rwe.analytics`: the analytics script once, right after the charset
+    /// and viewport metas; nothing without a tag, nothing for an invalid one.
+    #[test]
+    fn the_google_tag_is_written_once_after_the_metas() {
+        let page = Some(json!({ "head": { "title": "x" } }));
+        let site = SiteContext::default().with_google_tag(Some("G-TEST12345"));
+        let html = build_document_shell(&page, "<div></div>", &site);
+        let metas = "<head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">";
+        assert!(html.contains(&format!("{metas}<script data-zf-analytics>(function(){{var t={{\"d\":\"G-TEST12345\",\"h\":{{}}}},p={{}},")), "{html}");
+        assert_eq!(html.matches("<script data-zf-analytics>").count(), 1, "{html}");
+
+        let off = build_document_shell(&page, "<div></div>", &SiteContext::default());
+        assert!(!off.contains("gtag"), "{off}");
+        let grouped = Some(json!({ "head": { "title": "x", "analytics": { "content_group": "guides" } } }));
+        let with = build_document_shell(&grouped, "<div></div>", &site);
+        assert!(with.contains(r#",p={"content_group":"guides"},"#), "{with}");
+        let invalid = SiteContext::default().with_google_tag(Some("UA-1234-5"));
+        assert!(invalid.google_tag.is_none());
+        assert!(!build_document_shell(&page, "<div></div>", &invalid).contains("gtag"));
     }
 
     #[test]

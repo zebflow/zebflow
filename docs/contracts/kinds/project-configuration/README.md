@@ -139,6 +139,18 @@ rwe:
     zeb/threejs: { library: threejs-next, entry: three }
 ```
 
+`spec.rwe.analytics` is the project's Google Analytics table: `google`, the
+default GA4 id, and `hosts`, a public domain's own id or `""` for none there
+(`discoverability.md` §1a). Ids and domains are checked on save. Absent, no
+page carries analytics.
+
+```yaml
+rwe:
+  analytics:
+    google: G-EXAMPLE01
+    hosts: { lagu.example.com: G-TEST67890 }
+```
+
 ### spec.layout
 
 Every entry is one directory, relative to `repo/`, and every entry is optional.
@@ -441,6 +453,7 @@ schema stops being a draft and starts being a promise.
 | 2026-11-19 | `spec.rwe.libraries` also takes one lowercase word: a project's own uploaded library | The owner chose plain import names (`site-a-lib/world`). Only widens; every existing configuration stays valid. |
 | 2026-11-24 | Added `spec.rwe.browser_modules`; the platform extension set gains `frag`, `glsl`, `vert`, `wgsl` | Optional; absent stays absent on rewrite and means no folder, so every existing project compiles exactly as before. The shader extensions are source a browser module imports as text (`?raw`); the set only widens, so no existing content is refused. |
 | 2026-11-25 | Added `spec.rwe.library_overrides` | Optional; absent stays absent on rewrite and means every page loads the built-in libraries, so every existing project behaves exactly as before. |
+| 2026-12-10 | Added `spec.rwe.analytics` (`google`, `hosts`) | Optional; absent stays absent on rewrite and means no tag, so every existing project renders exactly as before. |
 | 2026-09-03 | `spec.layout.source` defaults to the repository itself | It was `pipelines`, and every layout entry was also a directory the platform created on every request -- so a folder an author deleted returned on the next page load. A project now starts as an empty repository and a layout entry only says where a kind is looked for. An empty declaration is legal and names the repository root; `static` is the one entry that may not be empty, because its route serves everything beneath it unauthenticated. |
 
 ## Freeze Evidence
