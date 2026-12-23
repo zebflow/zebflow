@@ -9,6 +9,29 @@ From 0.12, a release that adds a capability raises the middle number
 (0.13.0); a release that only fixes raises the last (0.13.4)
 ([versioning](docs/contracts/versioning.md)).
 
+## 0.18.0 (2026-12-23)
+
+### New
+
+- A project chooses which request headers its pipelines see. Pipelines still
+  get the same short default list (`host`, `user-agent`, `x-forwarded-for`
+  and the rest), and Settings → Addressing → `headers` now adds to it
+  (`allow`) or takes from it (`deny`), with a name (`cf-ipcountry`), a prefix
+  (`cf-*`) or `*`. A new header no longer waits for a Zebflow release.
+  Headers that carry a sign-in or a key never reach a pipeline, whatever the
+  setting says: `cookie`, `authorization` and any name with `token`,
+  `secret`, `password`, `api-key`, `signature`, `session` or `credential` in
+  it. Allowing one of those is refused when saving. See `help("pipeline")`,
+  Which headers arrive.
+
+### Fixed
+
+- A page's `fetch()` to another website can be allowed again. The project's
+  allow list (`rwe.allow_list`) takes addresses such as
+  `https://api.example.com`, but the check compared them with bare host
+  names, so no outside site was ever allowed. It now compares host names; a
+  `https://*.example.com` entry lets its subdomains through.
+
 ## 0.17.0 (2026-12-11)
 
 ### New
