@@ -25454,7 +25454,8 @@ async fn public_webhook_ingress_run(
     };
     // The request's safe headers ride in the envelope (`webhook.headers`),
     // and verified JWT claims are `auth` when `--auth jwt` admitted it.
-    let shown_headers = safe_headers(&headers);
+    let header_rules = state.platform.addressing.read(&owner, &project).map(|a| a.headers).unwrap_or_default();
+    let shown_headers = safe_headers(&headers, &header_rules);
     if let Value::Object(ref mut map) = input {
         map.insert("headers".to_string(), shown_headers.clone());
         if let Some(claims) = auth_claims {
@@ -27159,32 +27160,19 @@ fn token_roles(claim: Option<&Value>) -> Vec<String> {
     }
 }
 
-fn safe_headers(headers: &HeaderMap) -> Value {
-    const SAFE: &[&str] = &[
-        // Where the request arrived (`addressing.md`): a sitemap or an e-mail
-        // link needs an absolute URL, and the project must not store one.
-        "host",
-        "x-forwarded-host",
-        "x-forwarded-proto",
-        "content-type",
-        "accept",
-        "user-agent",
-        "x-forwarded-for",
-        "x-real-ip",
-        "referer",
-        "origin",
-        "sec-fetch-mode",
-        "sec-fetch-dest",
-    ];
-    let map: serde_json::Map<String, Value> = SAFE
-        .iter()
-        .filter_map(|k| {
-            headers
-                .get(*k)
-                .and_then(|v| v.to_str().ok())
-                .map(|v| (k.to_string(), Value::String(v.to_string())))
-        })
-        .collect();
+fn safe_headers(headers: &HeaderMap, rules: &crate::platform::services::addressing::HeaderRules) -> Value {
+    // The project's `headers` rules on top of the default list; a header that
+    // carries a sign-in or a key never passes (`addressing.md` §2a, `headers`).
+    let mut map = serde_json::Map::new();
+    for (name, value) in headers.iter() {
+        let key = name.as_str().to_ascii_lowercase();
+        if map.contains_key(&key) || !rules.shows(&key) {
+            continue;
+        }
+        if let Ok(text) = value.to_str() {
+            map.insert(key, Value::String(text.to_string()));
+        }
+    }
     Value::Object(map)
 }
 

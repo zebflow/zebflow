@@ -35,6 +35,7 @@ is merged to the root.
 | `input.webhook.files.<field>` | uploaded files, as FileRefs |
 | `input.webhook.params` | path parameters: `/posts/:slug` → `input.webhook.params.slug` |
 | `input.webhook.query` | the parsed query string |
+| `input.webhook.headers` | request headers, names in lower case: `host`, `x-forwarded-host`, `x-forwarded-proto`, `content-type`, `accept`, `user-agent`, `x-forwarded-for`, `x-real-ip`, `referer`, `origin`, `sec-fetch-mode`, `sec-fetch-dest` by default; more with the project's `headers` setting (below) |
 | `input.webhook.path`, `input.webhook.method` | the request line |
 | `input.webhook.auth` | the verified token's claims, when the trigger has `--auth` |
 
@@ -43,6 +44,25 @@ is the same envelope for the whole run, so anywhere later the fields read
 `$trigger.body.email`, `$trigger.params`, `$trigger.query`, `$trigger.auth`,
 `$trigger.headers` — plus `$trigger.search` and `$trigger.pathname`, which a
 webhook adds.
+
+### Which headers arrive
+
+A pipeline sees the default headers listed above. A project adds more, or
+removes some, in Settings → Addressing, `headers` (`docs/contracts/addressing.md`
+§2a):
+
+```json
+"headers": { "allow": ["cf-ipcountry", "accept-language"], "deny": ["user-agent"] }
+```
+
+A rule is a name (`cf-ipcountry`), a prefix ending in `*` (`cf-*`), or `*` for
+every header; `deny` wins over `allow` and over the defaults. Headers that
+carry a sign-in or a key never arrive, whatever the setting says: `cookie`,
+`authorization`, `proxy-authorization`, and any name containing `token`,
+`secret`, `password`, `api-key`, `apikey`, `signature`, `session` or
+`credential`. `--auth` checks the sign-in before the pipeline runs and gives
+it `$trigger.auth`; a key belongs in a credential. Saving an `allow` of such a
+header is refused (`ADDRESSING_HEADERS_SECRET`).
 
 ### JWT on a route
 

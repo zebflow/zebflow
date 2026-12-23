@@ -24,7 +24,9 @@ use crate::platform::adapters::file::FileAdapter;
 use crate::platform::error::PlatformError;
 use crate::platform::model::slug_segment;
 
+pub mod headers;
 pub mod sections;
+pub use headers::HeaderRules;
 use sections::SectionTable;
 
 /// The file under `data/store/` — store tier: irreplaceable, never in the repo.
@@ -174,6 +176,11 @@ pub struct ProjectAddressing {
     /// the socket is reached on, needs no entry (`origin_allowed`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub origins: Vec<String>,
+    /// The request headers a pipeline sees: the default list plus `allow`,
+    /// minus `deny`; headers carrying a sign-in or a key never pass
+    /// ([`headers`]).
+    #[serde(default, skip_serializing_if = "HeaderRules::is_empty")]
+    pub headers: HeaderRules,
 }
 
 /// `addressing.md` §2a, `errors`.
@@ -201,7 +208,7 @@ fn default_disabled() -> Vec<Surface> {
 
 impl Default for ProjectAddressing {
     fn default() -> Self {
-        Self { hosts: Vec::new(), routes: Vec::new(), disabled: default_disabled(), api_on_hosts: false, errors: ErrorDetail::Hidden, origins: Vec::new() }
+        Self { hosts: Vec::new(), routes: Vec::new(), disabled: default_disabled(), api_on_hosts: false, errors: ErrorDetail::Hidden, origins: Vec::new(), headers: HeaderRules::default() }
     }
 }
 
@@ -679,6 +686,7 @@ impl AddressingService {
             }
         }
         addressing.origins = origins;
+        addressing.headers = addressing.headers.normalized()?;
 
         let mut routes = Vec::new();
         for route in &addressing.routes {

@@ -135,7 +135,8 @@ trigger envelope's `headers`, `cookies` and `auth` (`input.webhook.headers`,
 prints a header renders it into the HTML once — but in the browser the value
 is gone. A value the page needs in the browser is copied into a key of its own
 upstream (`javascript.script.run -- "return { lang: input.webhook.headers['accept-language'] }"`
-→ `input.script.lang`).
+→ `input.script.lang`). `accept-language` is not a default header: the
+project allows it first (`headers.allow`, `help("pipeline")` § Which headers arrive).
 
 Server data comes from `input`. Client state is `useState` (local) or
 `usePageState("key", default)` (shared across the page's components). See

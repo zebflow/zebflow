@@ -51,11 +51,7 @@ impl ReactiveWebEngine for RweReactiveWebEngine {
                     allow.extend(options.allow_list.urls.clone());
                     allow
                 },
-                network_allowlist: if options.allow_list.urls.is_empty() {
-                    vec!["registry.npmjs.org".to_string(), "jsr.io".to_string()]
-                } else {
-                    options.allow_list.urls.clone()
-                },
+                network_allowlist: fetch_hosts(&options.allow_list.urls),
                 blocked_globals: vec![
                     "eval".to_string(),
                     "Function".to_string(),
@@ -267,4 +263,55 @@ fn extract_generated_tailwind_style(html: &str) -> (String, String) {
     }
 
     (html.to_string(), String::new())
+}
+
+/// The host names a page's `fetch()` may reach, from the project's allow list.
+/// The list holds URL patterns (`https://api.example.com`,
+/// `https://api.example.com/*`, `https://*.example.com`); the fetch check
+/// compares host names, so each entry becomes its host (`api.example.com`,
+/// `example.com` for a `*.` entry, whose subdomains the check also lets
+/// through). Entries without a host (`/assets/platform/*`) add nothing. With
+/// no host at all, fetches may reach the package registries only.
+fn fetch_hosts(urls: &[String]) -> Vec<String> {
+    let mut hosts: Vec<String> = Vec::new();
+    for url in urls {
+        let Some((_, rest)) = url.trim().split_once("://") else { continue };
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+        let host = authority.rsplit_once('@').map(|(_, h)| h).unwrap_or(authority);
+        let host = match host.rsplit_once(':') {
+            Some((h, port)) if port.chars().all(|c| c.is_ascii_digit()) => h,
+            _ => host,
+        };
+        let host = host.trim_start_matches("*.").trim_end_matches('.').to_ascii_lowercase();
+        if !host.is_empty() && !host.contains('*') && !hosts.contains(&host) {
+            hosts.push(host);
+        }
+    }
+    if hosts.is_empty() {
+        hosts = vec!["registry.npmjs.org".to_string(), "jsr.io".to_string()];
+    }
+    hosts
+}
+
+#[cfg(test)]
+mod fetch_hosts_tests {
+    use super::fetch_hosts;
+
+    fn v(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn allow_list_urls_become_the_hosts_the_fetch_check_compares() {
+        assert_eq!(
+            fetch_hosts(&v(&["https://api.open-meteo.com", "https://api.open-meteo.com/*", "https://*.example.com/x", "http://localhost:4806/a"])),
+            v(&["api.open-meteo.com", "example.com", "localhost"])
+        );
+    }
+
+    #[test]
+    fn a_list_with_no_host_falls_back_to_the_registries() {
+        assert_eq!(fetch_hosts(&[]), v(&["registry.npmjs.org", "jsr.io"]));
+        assert_eq!(fetch_hosts(&v(&["/assets/platform/*"])), v(&["registry.npmjs.org", "jsr.io"]));
+    }
 }
